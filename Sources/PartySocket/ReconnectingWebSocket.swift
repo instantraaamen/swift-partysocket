@@ -67,7 +67,7 @@ public actor ReconnectingWebSocket {
   ///   - request: Builds the request for each attempt.
   public init(
     options: ReconnectionOptions = ReconnectionOptions(),
-    transport: any WebSocketTransport = URLSessionWebSocketTransport(),
+    transport: any WebSocketTransport = URLSessionWebSocketTransport.shared,
     shouldReconnect: @escaping ReconnectionPolicy = { _ in .reconnect },
     request: @escaping RequestProvider
   ) {

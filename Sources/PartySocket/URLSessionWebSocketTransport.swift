@@ -9,10 +9,13 @@ public final class URLSessionWebSocketTransport: NSObject, WebSocketTransport, U
   // Set once in `init`, after `super.init()`, because the session needs `self` as its delegate.
   private var session: URLSession!
 
+  /// The transport sockets use unless they are given another one.
+  public static let shared = URLSessionWebSocketTransport()
+
   /// Creates a transport.
   ///
   /// The transport owns a `URLSession`, which keeps it alive. Call ``invalidate()`` when you
-  /// are done with a transport you created yourself.
+  /// are done with a transport you created yourself. Most apps can use ``shared`` instead.
   public init(configuration: URLSessionConfiguration = .default) {
     super.init()
     session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)

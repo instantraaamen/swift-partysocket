@@ -118,7 +118,7 @@ public final class PartySocket: Sendable {
 
   public init(
     _ options: PartySocketOptions,
-    transport: any WebSocketTransport = URLSessionWebSocketTransport(),
+    transport: any WebSocketTransport = URLSessionWebSocketTransport.shared,
     shouldReconnect: @escaping ReconnectingWebSocket.ReconnectionPolicy = { _ in .reconnect }
   ) {
     id = options.id
