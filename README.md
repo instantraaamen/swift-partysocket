@@ -96,6 +96,8 @@ let socket = PartySocket(options) { disconnection in
 }
 ```
 
+The closure can be `async`, so it can refresh a token after a 401 before the next attempt.
+
 ### Other servers
 
 `ReconnectingWebSocket` takes a closure that builds the request, and nothing else about the URL:

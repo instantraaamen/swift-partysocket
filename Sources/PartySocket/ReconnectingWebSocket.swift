@@ -21,7 +21,9 @@ public actor ReconnectingWebSocket {
   }
 
   public typealias RequestProvider = @Sendable () async throws -> URLRequest
-  public typealias ReconnectionPolicy = @Sendable (Disconnection) -> ReconnectionDecision
+  /// Decides what to do after a disconnection. It may suspend, for example to refresh a token
+  /// after the server answered 401, before the next attempt is made.
+  public typealias ReconnectionPolicy = @Sendable (Disconnection) async -> ReconnectionDecision
   typealias Sleeper = @Sendable (Duration) async throws -> Void
 
   public private(set) var readyState: ReadyState = .closed
@@ -246,7 +248,8 @@ public actor ReconnectingWebSocket {
       connection = nil
       readyState = .closed
       if options.enqueuesOnlyWhileConnecting { queue = [] }
-      let decision = shouldReconnect(disconnection)
+      let decision = await shouldReconnect(disconnection)
+      guard generation == self.generation else { return }
       let willReconnect = decision != .stop && attempt < options.maxRetries
       emit(.disconnected(disconnection, willReconnect: willReconnect))
 

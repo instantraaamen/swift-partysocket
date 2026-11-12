@@ -144,6 +144,21 @@ private let pingInterval = Duration.seconds(30)
     #expect(backoff == [.seconds(60)])
   }
 
+  @Test func policyCanSuspendBeforeDeciding() async throws {
+    let transport = FakeTransport([.refuse(401), .open(FakeConnection())])
+    let (socket, sleeper, log) = makeSocket(
+      transport,
+      shouldReconnect: { disconnection in
+        // Stands in for refreshing a token.
+        try? await Task.sleep(for: .milliseconds(20))
+        if case .handshakeFailed(statusCode: 401) = disconnection { return .reconnect }
+        return .stop
+      })
+    socket.connect()
+    try await eventually { log.entries == ["disconnected:handshake(401):retry", "open"] }
+    #expect(sleeper.delays.contains(.seconds(3)))
+  }
+
   @Test func handshakeTimesOut() async throws {
     // The transport hangs, and the timeout is the only delay that elapses.
     let (socket, _, log) = makeSocket(FakeTransport(), hanging: [uptime, .seconds(3)])
