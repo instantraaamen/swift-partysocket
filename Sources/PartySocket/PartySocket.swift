@@ -102,7 +102,7 @@ public struct PartySocketOptions: Sendable {
 ///
 /// ```swift
 /// let socket = PartySocket(.init(host: "party.example.com", room: "lobby"))
-/// await socket.send("hello")
+/// socket.send("hello")
 /// for await event in socket.events { ... }
 /// ```
 ///
@@ -135,11 +135,10 @@ public final class PartySocket: Sendable {
   /// The socket's events. See ``ReconnectingWebSocket/events``.
   public var events: AsyncStream<WebSocketEvent> { socket.events }
 
-  public func send(_ text: String) async { await socket.send(text) }
-  public func send(_ message: WebSocketMessage) async { await socket.send(message) }
-  public func connect() async { await socket.connect() }
-  public func reconnect() async { await socket.reconnect() }
-  public func close(code: Int = 1000, reason: String? = nil) async {
-    await socket.close(code: code, reason: reason)
-  }
+  public func send(_ text: String) { socket.send(text) }
+  public func send(_ message: WebSocketMessage) { socket.send(message) }
+  public func connect() { socket.connect() }
+  public func reconnect() { socket.reconnect() }
+  public func close(code: Int = 1000, reason: String? = nil) { socket.close(code: code, reason: reason) }
+  public func verifyConnection() { socket.verifyConnection() }
 }

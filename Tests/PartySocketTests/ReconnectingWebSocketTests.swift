@@ -31,22 +31,22 @@ private let pingInterval = Duration.seconds(30)
   @Test func opensAndDeliversMessages() async throws {
     let connection = FakeConnection()
     let (socket, _, log) = makeSocket(FakeTransport([.open(connection)]))
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries == ["open"] }
     #expect(await socket.readyState == .open)
 
     connection.deliver("hello")
     try await eventually { log.entries == ["open", "message:hello"] }
 
-    await socket.send("hi")
-    #expect(connection.sent == [.text("hi")])
+    socket.send("hi")
+    try await eventually { connection.sent == [.text("hi")] }
   }
 
   @Test func backsOffLikePartySocket() async throws {
     let connection = FakeConnection()
     let transport = FakeTransport([.refuse(nil), .refuse(nil), .refuse(nil), .refuse(nil), .open(connection)])
     let (socket, sleeper, log) = makeSocket(transport)
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries.last == "open" }
 
     // The first attempt and the timeout watchdogs are not backoff delays.
@@ -71,7 +71,7 @@ private let pingInterval = Duration.seconds(30)
     let second = FakeConnection()
     let transport = FakeTransport([.open(first), .open(second)])
     let (socket, _, log) = makeSocket(transport)
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries == ["open"] }
 
     first.serverClose(code: 1012)
@@ -92,7 +92,7 @@ private let pingInterval = Duration.seconds(30)
     let transport = FakeTransport([.refuse(nil), .refuse(nil), .open(first), .open(FakeConnection())])
     // minUptime never elapses, so the open does not reset the retry count.
     let (socket, sleeper, log) = makeSocket(transport)
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries.last == "open" }
     first.breakConnection()
     try await eventually { log.entries.filter { $0 == "open" }.count == 2 }
@@ -103,7 +103,7 @@ private let pingInterval = Duration.seconds(30)
     let first = FakeConnection()
     let transport = FakeTransport([.refuse(nil), .refuse(nil), .open(first), .open(FakeConnection())])
     let (socket, sleeper, log) = makeSocket(transport, hanging: [timeout])
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries.last == "open" }
     try await eventually { await socket.retryCount == 0 }
     first.breakConnection()
@@ -119,14 +119,14 @@ private let pingInterval = Duration.seconds(30)
         if case .handshakeFailed(statusCode: 404) = disconnection { return .stop }
         return .reconnect
       })
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries == ["disconnected:handshake(404):stop"] }
     try await Task.sleep(for: .milliseconds(20))
     #expect(transport.requests.count == 1)
-    #expect(await socket.readyState == .closed)
+    try await eventually { await socket.readyState == .closed }
 
     // The socket can be started again by hand.
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries.last == "open" }
   }
 
@@ -138,7 +138,7 @@ private let pingInterval = Duration.seconds(30)
         if case .handshakeFailed(statusCode: 403) = disconnection { return .reconnectAfter(.seconds(60)) }
         return .reconnect
       })
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries.last == "open" }
     let backoff = sleeper.delays.filter { $0 != timeout && $0 != uptime }
     #expect(backoff == [.seconds(60)])
@@ -147,15 +147,15 @@ private let pingInterval = Duration.seconds(30)
   @Test func handshakeTimesOut() async throws {
     // The transport hangs, and the timeout is the only delay that elapses.
     let (socket, _, log) = makeSocket(FakeTransport(), hanging: [uptime, .seconds(3)])
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries == ["disconnected:timeout:retry"] }
-    await socket.close()
+    socket.close()
   }
 
   @Test func givesUpAfterMaxRetries() async throws {
     let transport = FakeTransport([.refuse(nil), .refuse(nil), .refuse(nil)])
     let (socket, _, log) = makeSocket(transport, options: { $0.maxRetries = 1 })
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries.count == 2 }
     #expect(log.entries == ["disconnected:handshake(nil):retry", "disconnected:handshake(nil):stop"])
     try await Task.sleep(for: .milliseconds(20))
@@ -165,9 +165,9 @@ private let pingInterval = Duration.seconds(30)
   @Test func queuesMessagesUntilOpen() async throws {
     let connection = FakeConnection()
     let (socket, _, log) = makeSocket(FakeTransport([.open(connection)]))
-    await socket.send("a")
-    await socket.send("b")
-    await socket.connect()
+    socket.send("a")
+    socket.send("b")
+    socket.connect()
     try await eventually { log.entries == ["open"] }
     #expect(connection.sent == [.text("a"), .text("b")])
   }
@@ -175,10 +175,56 @@ private let pingInterval = Duration.seconds(30)
   @Test func dropsMessagesWhenQueueingIsOff() async throws {
     let connection = FakeConnection()
     let (socket, _, log) = makeSocket(FakeTransport([.open(connection)]), options: { $0.maxEnqueuedMessages = 0 })
-    await socket.send("stale")
-    await socket.connect()
+    socket.send("stale")
+    socket.connect()
     try await eventually { log.entries == ["open"] }
     #expect(connection.sent.isEmpty)
+  }
+
+  @Test func keepsOnlyMessagesSentDuringAHandshake() async throws {
+    let connection = FakeConnection()
+    // The first attempt is refused, and the backoff before the second never elapses until
+    // the test lets the socket reconnect by hand.
+    let transport = FakeTransport([.refuse(nil), .open(connection)])
+    let (socket, _, log) = makeSocket(
+      transport, hanging: [timeout, uptime, .seconds(3)],
+      options: { $0.enqueuesOnlyWhileConnecting = true })
+    socket.send("before connect")
+    socket.connect()
+    try await eventually { log.entries == ["disconnected:handshake(nil):retry"] }
+    socket.send("while waiting to retry")
+
+    socket.reconnect()
+    socket.send("during the handshake")
+    try await eventually { log.entries.last == "open" }
+    try await eventually { connection.sent == [.text("during the handshake")] }
+  }
+
+  @Test func verifyConnectionReconnectsADeadConnection() async throws {
+    let first = FakeConnection()
+    let transport = FakeTransport([.open(first), .open(FakeConnection())])
+    let (socket, _, log) = makeSocket(transport)
+    socket.connect()
+    try await eventually { log.entries == ["open"] }
+
+    socket.verifyConnection()
+    try await Task.sleep(for: .milliseconds(20))
+    #expect(log.entries == ["open"])
+
+    first.failPings()
+    socket.verifyConnection()
+    try await eventually { log.entries.filter { $0 == "open" }.count == 2 }
+    #expect(first.closeCode == 1001)
+  }
+
+  @Test func controlsApplyInCallOrder() async throws {
+    let connection = FakeConnection()
+    let (socket, _, log) = makeSocket(FakeTransport([.open(connection)]))
+    socket.connect()
+    try await eventually { log.entries == ["open"] }
+    for index in 0..<200 { socket.send("\(index)") }
+    try await eventually { connection.sent.count == 200 }
+    #expect(connection.sent == (0..<200).map { .text("\($0)") })
   }
 
   @Test func failedPingReconnects() async throws {
@@ -186,21 +232,21 @@ private let pingInterval = Duration.seconds(30)
     first.failPings()
     let transport = FakeTransport([.open(first), .open(FakeConnection())])
     let (socket, _, log) = makeSocket(transport, options: { $0.pingInterval = pingInterval })
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries.filter { $0 == "open" }.count == 2 }
     #expect(first.closeCode == 1001)
     #expect(log.entries.contains("disconnected:closed(1001):retry"))
-    await socket.close()
+    socket.close()
   }
 
   @Test func closeStopsEverything() async throws {
     let connection = FakeConnection()
     let transport = FakeTransport([.open(connection), .open(FakeConnection())])
     let (socket, _, log) = makeSocket(transport)
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries == ["open"] }
 
-    await socket.close(code: 1000, reason: "bye")
+    socket.close(code: 1000, reason: "bye")
     try await eventually { log.entries == ["open", "disconnected:closed(1000):stop"] }
     try await Task.sleep(for: .milliseconds(20))
     #expect(connection.closeCode == 1000)
@@ -212,14 +258,14 @@ private let pingInterval = Duration.seconds(30)
     let first = FakeConnection()
     let second = FakeConnection()
     let (socket, _, log) = makeSocket(FakeTransport([.open(first), .open(second)]))
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries == ["open"] }
 
-    await socket.reconnect()
+    socket.reconnect()
     try await eventually { log.entries == ["open", "disconnected:closed(1000):stop", "open"] }
     #expect(first.closeCode == 1000)
-    await socket.send("to the new one")
-    #expect(second.sent == [.text("to the new one")])
+    socket.send("to the new one")
+    try await eventually { second.sent == [.text("to the new one")] }
     #expect(first.sent.isEmpty)
   }
 }

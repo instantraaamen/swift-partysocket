@@ -110,25 +110,25 @@ final class EchoServer: @unchecked Sendable {
     defer { transport.invalidate() }
     let socket = PartySocket(options(port: server.port), transport: transport)
     let log = EventLog(socket.socket)
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries == ["open"] }
 
-    await socket.send("hello")
+    socket.send("hello")
     try await eventually { log.entries == ["open", "message:hello"] }
 
     // Pings go out every 100 ms; a connection that survives several of them is being answered.
     try await Task.sleep(for: .milliseconds(350))
     #expect(log.entries == ["open", "message:hello"])
 
-    await socket.send("close")
+    socket.send("close")
     try await eventually { log.entries.filter { $0 == "open" }.count == 2 }
     #expect(log.entries.contains("disconnected:closed(1001):retry"))
 
-    await socket.send("again")
+    socket.send("again")
     try await eventually { log.entries.last == "message:again" }
     #expect(server.requestedPaths == ["/parties/main/lobby", "/parties/main/lobby"])
 
-    await socket.close()
+    socket.close()
     try await eventually { log.entries.last == "disconnected:closed(1000):stop" }
   }
 
@@ -144,7 +144,7 @@ final class EchoServer: @unchecked Sendable {
     defer { transport.invalidate() }
     let socket = PartySocket(options(port: port), transport: transport, shouldReconnect: { _ in .stop })
     let log = EventLog(socket.socket)
-    await socket.connect()
+    socket.connect()
     try await eventually { log.entries == ["disconnected:handshake(nil):stop"] }
   }
 }

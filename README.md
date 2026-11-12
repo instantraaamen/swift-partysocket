@@ -36,7 +36,7 @@ Task {
   }
 }
 
-await socket.send("hello")
+socket.send("hello")
 ```
 
 The socket connects to `wss://party.example.com/parties/main/lobby?_pk=<id>`, like PartySocket does. `party`, `prefix`, `basePath`, `path` and `id` are there too.
@@ -75,7 +75,9 @@ and two additions for phones:
 | `pingInterval` | 30 s | A connection that went silent when the network changed is noticed when the pong does not come back. |
 | `jitter` | none | A random factor on each delay, so that clients dropped together do not return together. |
 
-Messages sent while disconnected are kept and sent on the next connection. If your server sends the full state on connect, set `maxEnqueuedMessages` to `0` so that stale messages are dropped instead.
+Messages sent while disconnected are kept and sent on the next connection. If your server sends the full state on connect, set `enqueuesOnlyWhileConnecting` so that only messages sent during a handshake are kept, or `maxEnqueuedMessages` to `0` to keep none.
+
+`connect()`, `send(_:)`, `close()` and `reconnect()` are synchronous, can be called from any thread, and take effect in call order. `verifyConnection()` pings at once, which is worth calling when the app returns to the foreground.
 
 ### Deciding whether to reconnect
 

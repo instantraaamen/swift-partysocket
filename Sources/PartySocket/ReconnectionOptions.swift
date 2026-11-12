@@ -22,6 +22,12 @@ public struct ReconnectionOptions: Sendable {
   /// Whether to wait for ``ReconnectingWebSocket/connect()`` instead of connecting on creation.
   public var startClosed: Bool
 
+  /// Addition: only keep messages that are sent while a handshake is in flight, and drop them
+  /// if that attempt fails. Messages sent while the socket is waiting to retry are dropped.
+  /// This suits servers that send the full state on connect: a message sent just before the
+  /// connection opens still arrives, and nothing stale is replayed after an outage.
+  public var enqueuesOnlyWhileConnecting: Bool
+
   /// Addition: a random factor each delay is multiplied by, so that many clients dropped at
   /// once do not all come back in the same instant. `nil` disables it.
   public var jitter: ClosedRange<Double>?
@@ -39,6 +45,7 @@ public struct ReconnectionOptions: Sendable {
     maxRetries: Int = .max,
     maxEnqueuedMessages: Int = .max,
     startClosed: Bool = false,
+    enqueuesOnlyWhileConnecting: Bool = false,
     jitter: ClosedRange<Double>? = nil,
     pingInterval: Duration? = .seconds(30)
   ) {
@@ -50,6 +57,7 @@ public struct ReconnectionOptions: Sendable {
     self.maxRetries = maxRetries
     self.maxEnqueuedMessages = maxEnqueuedMessages
     self.startClosed = startClosed
+    self.enqueuesOnlyWhileConnecting = enqueuesOnlyWhileConnecting
     self.jitter = jitter
     self.pingInterval = pingInterval
   }

@@ -21,7 +21,7 @@ Task {
   }
 }
 
-await socket.send("hello")
+socket.send("hello")
 ```
 
 - 接続先は `wss://<host>/parties/main/<room>?_pk=<id>` です(PartySocket と同じ)。
