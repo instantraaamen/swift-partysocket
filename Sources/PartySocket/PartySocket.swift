@@ -1,102 +1,5 @@
 import Foundation
-
-/// Where a party lives and how to reach it. The names match PartySocket for JavaScript.
-public struct PartySocketOptions: Sendable {
-  /// The host of the server, with or without a scheme, such as `party.example.com`.
-  public var host: String
-  /// The room to connect to.
-  public var room: String
-  /// The party to connect to.
-  public var party: String
-  /// The first path component.
-  public var prefix: String
-  /// Replaces `<prefix>/<party>/<room>` entirely when set.
-  public var basePath: String?
-  /// Extra path after the room, without a leading slash.
-  public var path: String?
-  /// `ws` or `wss`. Defaults to `ws` for localhost and private addresses and `wss` otherwise.
-  public var scheme: String?
-  /// The connection id, sent as `_pk`. Reconnections keep it, so the server can recognise a
-  /// returning client.
-  public var id: String
-  /// Query items for each attempt, for example a fresh token.
-  public var query: @Sendable () async throws -> [String: String]
-  /// Addition: header fields for each attempt, for example `Authorization`. Browsers cannot
-  /// set headers on a WebSocket, native clients can.
-  public var headers: @Sendable () async throws -> [String: String]
-  public var reconnection: ReconnectionOptions
-
-  public init(
-    host: String,
-    room: String,
-    party: String = "main",
-    prefix: String = "parties",
-    basePath: String? = nil,
-    path: String? = nil,
-    scheme: String? = nil,
-    id: String = UUID().uuidString.lowercased(),
-    query: @escaping @Sendable () async throws -> [String: String] = { [:] },
-    headers: @escaping @Sendable () async throws -> [String: String] = { [:] },
-    reconnection: ReconnectionOptions = ReconnectionOptions()
-  ) {
-    self.host = host
-    self.room = room
-    self.party = party
-    self.prefix = prefix
-    self.basePath = basePath
-    self.path = path
-    self.scheme = scheme
-    self.id = id
-    self.query = query
-    self.headers = headers
-    self.reconnection = reconnection
-  }
-
-  /// The URL of the party, without a query.
-  public var partyURL: URL? {
-    var host = self.host
-    for scheme in ["https://", "http://", "wss://", "ws://"] where host.hasPrefix(scheme) {
-      host.removeFirst(scheme.count)
-    }
-    if host.hasSuffix("/") { host.removeLast() }
-
-    let scheme = self.scheme ?? (Self.isLocal(host) ? "ws" : "wss")
-    let base = basePath ?? "\(prefix)/\(party)/\(room)"
-    let extra = path.map { "/\($0)" } ?? ""
-    return URL(string: "\(scheme)://\(host)/\(base)\(extra)")
-  }
-
-  static func isLocal(_ host: String) -> Bool {
-    if host.hasPrefix("localhost:") || host.hasPrefix("127.0.0.1:") || host.hasPrefix("192.168.")
-      || host.hasPrefix("10.") || host.hasPrefix("[::ffff:7f00:1]:")
-    {
-      return true
-    }
-    let parts = host.split(separator: ".")
-    if parts.count > 1, parts[0] == "172", let second = Int(parts[1]) {
-      return (16...31).contains(second)
-    }
-    return false
-  }
-
-  /// Builds the request for one attempt.
-  public func makeRequest() async throws -> URLRequest {
-    guard let partyURL, var components = URLComponents(url: partyURL, resolvingAgainstBaseURL: false) else {
-      throw URLError(.badURL)
-    }
-    let query = try await query()
-    components.queryItems =
-      [URLQueryItem(name: "_pk", value: id)]
-      + query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
-    guard let url = components.url else { throw URLError(.badURL) }
-
-    var request = URLRequest(url: url)
-    for (field, value) in try await headers() {
-      request.setValue(value, forHTTPHeaderField: field)
-    }
-    return request
-  }
-}
+import os
 
 /// A client for [PartyKit](https://github.com/cloudflare/partykit) and PartyServer rooms.
 ///
@@ -109,36 +12,118 @@ public struct PartySocketOptions: Sendable {
 /// This is an unofficial client. It speaks plain WebSocket and adds reconnection, so it also
 /// works against any other WebSocket server through ``ReconnectingWebSocket``.
 public final class PartySocket: Sendable {
-  /// The connection id, sent to the server as `_pk`.
-  public let id: String
-  public let room: String
-  public let party: String
   /// The reconnecting socket underneath.
   public let socket: ReconnectingWebSocket
 
+  private let options: OSAllocatedUnfairLock<PartySocketOptions>
+
+  /// Creates a socket and, unless ``ReconnectionOptions/startClosed`` is set, starts connecting.
+  ///
+  /// - Parameters:
+  ///   - options: Where the party lives and how to reconnect to it.
+  ///   - transport: What opens the connections.
+  ///   - shouldReconnect: Called after every disconnection that this client did not ask for.
+  ///     The default always reconnects.
   public init(
     _ options: PartySocketOptions,
     transport: any WebSocketTransport = URLSessionWebSocketTransport.shared,
     shouldReconnect: @escaping ReconnectingWebSocket.ReconnectionPolicy = { _ in .reconnect }
   ) {
-    id = options.id
-    room = options.room
-    party = options.party
+    let box = OSAllocatedUnfairLock(initialState: options)
+    self.options = box
     socket = ReconnectingWebSocket(
       options: options.reconnection,
       transport: transport,
       shouldReconnect: shouldReconnect,
-      request: { try await options.makeRequest() }
+      request: { try await box.withLock { $0 }.makeRequest() }
     )
+    Self.warnAboutNames(in: options)
+  }
+
+  /// The connection id, sent to the server as `_pk`.
+  public var id: String { options.withLock { $0.id } }
+  /// The room this socket connects to.
+  public var room: String { options.withLock { $0.room } }
+  /// The party this socket connects to.
+  public var party: String { options.withLock { $0.party } }
+  /// The URL of the room, without the query. The same as `roomUrl` in PartySocket for
+  /// JavaScript.
+  public var roomURL: URL? { options.withLock { try? $0.roomURL() } }
+
+  /// Changes where the socket connects to.
+  ///
+  /// The change applies to the next connection attempt. Call ``reconnect(code:reason:)`` to
+  /// move an open socket over at once:
+  ///
+  /// ```swift
+  /// socket.updateProperties { $0.room = "another-room" }
+  /// socket.reconnect()
+  /// ```
+  ///
+  /// Changes to ``PartySocketOptions/reconnection`` are ignored; the reconnection options are
+  /// fixed when the socket is created.
+  public func updateProperties(_ update: @Sendable (inout PartySocketOptions) -> Void) {
+    let updated = options.withLock { options -> PartySocketOptions in
+      update(&options)
+      return options
+    }
+    Self.warnAboutNames(in: updated)
   }
 
   /// The socket's events. See ``ReconnectingWebSocket/events``.
   public var events: AsyncStream<WebSocketEvent> { socket.events }
 
+  /// Sends a text message. See ``ReconnectingWebSocket/send(_:)-(String)``.
   public func send(_ text: String) { socket.send(text) }
+  /// Sends a message. See ``ReconnectingWebSocket/send(_:)-(WebSocketMessage)``.
   public func send(_ message: WebSocketMessage) { socket.send(message) }
+  /// Starts connecting. See ``ReconnectingWebSocket/connect()``.
   public func connect() { socket.connect() }
-  public func reconnect() { socket.reconnect() }
+  /// Closes the connection, if any, and connects again from scratch.
+  public func reconnect(code: Int = 1000, reason: String? = nil) {
+    socket.reconnect(code: code, reason: reason)
+  }
+  /// Closes the connection and stops reconnecting.
   public func close(code: Int = 1000, reason: String? = nil) { socket.close(code: code, reason: reason) }
+  /// Pings the server now. See ``ReconnectingWebSocket/verifyConnection()``.
   public func verifyConnection() { socket.verifyConnection() }
+  /// Removes and returns the messages that are waiting for a connection. See
+  /// ``ReconnectingWebSocket/drainQueuedMessages()``.
+  public func drainQueuedMessages() async -> [WebSocketMessage] { await socket.drainQueuedMessages() }
+
+  private static let logger = Logger(subsystem: "PartySocket", category: "PartySocket")
+
+  private static func warnAboutNames(in options: PartySocketOptions) {
+    for warning in options.nameWarnings {
+      logger.warning("\(warning, privacy: .public)")
+    }
+  }
+}
+
+extension PartySocket {
+  /// Sends an HTTP request to a party, addressed the same way as a socket.
+  ///
+  /// ```swift
+  /// let (data, response) = try await PartySocket.fetch(
+  ///   .init(host: "party.example.com", room: "lobby")
+  /// ) { request in
+  ///   request.httpMethod = "POST"
+  ///   request.httpBody = body
+  /// }
+  /// ```
+  ///
+  /// - Parameters:
+  ///   - options: Where the party lives.
+  ///   - session: The session that performs the request.
+  ///   - configure: Adjusts the request before it is sent, for example its method and body.
+  /// - Returns: The body and the response.
+  public static func fetch(
+    _ options: PartyFetchOptions,
+    session: URLSession = .shared,
+    configure: (inout URLRequest) throws -> Void = { _ in }
+  ) async throws -> (Data, URLResponse) {
+    var request = try await options.makeRequest()
+    try configure(&request)
+    return try await session.data(for: request)
+  }
 }

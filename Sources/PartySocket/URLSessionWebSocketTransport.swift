@@ -54,8 +54,13 @@ public final class URLSessionWebSocketTransport: NSObject, WebSocketTransport, U
 
   public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
     // Only reached before the handshake completes; afterwards nothing is pending.
-    let status = (task.response as? HTTPURLResponse)?.statusCode
-    finish(task, with: .failure(WebSocketHandshakeError(statusCode: status, underlying: error)))
+    let response = task.response as? HTTPURLResponse
+    let retryAfter = WebSocketHandshakeError.retryAfter(
+      fromHeader: response?.value(forHTTPHeaderField: "Retry-After"))
+    finish(
+      task,
+      with: .failure(
+        WebSocketHandshakeError(statusCode: response?.statusCode, retryAfter: retryAfter, underlying: error)))
   }
 }
 

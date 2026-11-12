@@ -21,11 +21,28 @@ public struct WebSocketCloseError: Error, Equatable, Sendable {
 public struct WebSocketHandshakeError: Error, Sendable {
   /// The HTTP status the server answered with, when it answered at all.
   public var statusCode: Int?
+  /// The `Retry-After` header of the answer, when there was one.
+  public var retryAfter: Duration?
   public var underlying: (any Error)?
 
-  public init(statusCode: Int?, underlying: (any Error)? = nil) {
+  public init(statusCode: Int?, retryAfter: Duration? = nil, underlying: (any Error)? = nil) {
     self.statusCode = statusCode
+    self.retryAfter = retryAfter
     self.underlying = underlying
+  }
+
+  /// Reads a `Retry-After` header, which is either a number of seconds or an HTTP date.
+  public static func retryAfter(fromHeader value: String?, now: Date = Date()) -> Duration? {
+    guard let value = value?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
+    if let seconds = Double(value) {
+      return seconds >= 0 ? .seconds(seconds) : nil
+    }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "GMT")
+    formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+    guard let date = formatter.date(from: value) else { return nil }
+    return .seconds(max(0, date.timeIntervalSince(now)))
   }
 }
 

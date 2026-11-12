@@ -29,9 +29,16 @@ socket.send("hello")
 - 再接続のオプション名と既定値は JS 版と同じです(`minReconnectionDelay` 3 秒、`maxReconnectionDelay` 10 秒 など)。
 - モバイル向けに `pingInterval`(既定 30 秒)と `jitter` を足しています。
 - 切断中に送ったメッセージは溜めて、次の接続で送ります。サーバが接続時に全状態を送る設計なら、`maxEnqueuedMessages` を `0` にしてください。
-- 切断の理由ごとに「やめる」「この秒数だけ待つ」を決められます。
+- 切断の理由ごとに「やめる」「この秒数だけ待つ」を決められます。サーバが `Retry-After` を返したら、その値が渡されます。
+- `.open(isReconnection:)` で、最初の接続か再接続かが分かります。切れている間のメッセージは送り直されないので、再接続のときに状態を取り直してください。
+- `updateProperties`、`PartySocket.fetch`、`drainQueuedMessages`、`protocols` も JS 版と同じように使えます。
+- `await sendReportingOutcome(_:)` で、送った・溜めた・捨てたのどれになったかが分かります(JS 版の `send` の戻り値に当たります)。
 
-PartyKit 以外のサーバには `ReconnectingWebSocket` を使い、リクエストを作るクロージャを渡します。詳しくは [README.md](README.md) を見てください。
+PartyKit 以外のサーバには `ReconnectingWebSocket` を使い、リクエストを作るクロージャを渡します。JS 版との対応表を含め、詳しくは [README.md](README.md) を見てください。
+
+## テスト
+
+`swift test` で単体テストが走ります。`Scripts/integration-test.sh` は、本物の PartyServer を `wrangler dev` で立てて、そこへつなぐテストを走らせます(Node.js が要ります)。
 
 ## ライセンス
 

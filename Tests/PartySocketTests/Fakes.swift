@@ -65,6 +65,7 @@ final class FakeTransport: WebSocketTransport, @unchecked Sendable {
   enum Outcome {
     case open(FakeConnection)
     case refuse(Int?)
+    case refuseAskingToWait(Int, Duration)
     case hang
   }
 
@@ -87,6 +88,8 @@ final class FakeTransport: WebSocketTransport, @unchecked Sendable {
       return connection
     case .refuse(let status):
       throw WebSocketHandshakeError(statusCode: status)
+    case .refuseAskingToWait(let status, let retryAfter):
+      throw WebSocketHandshakeError(statusCode: status, retryAfter: retryAfter)
     case .hang:
       try await Task.sleep(for: .seconds(3600))
       throw CancellationError()
@@ -118,12 +121,16 @@ final class FakeSleeper: @unchecked Sendable {
 /// Collects the events of a socket.
 final class EventLog: @unchecked Sendable {
   private let state = OSAllocatedUnfairLock(initialState: [String]())
+  private let reconnections = OSAllocatedUnfairLock(initialState: [Bool]())
   private var task: Task<Void, Never>?
 
   init(_ socket: ReconnectingWebSocket) {
     let events = socket.events
-    task = Task { [state] in
+    task = Task { [state, reconnections] in
       for await event in events {
+        if case .open(let isReconnection) = event {
+          reconnections.withLock { $0.append(isReconnection) }
+        }
         state.withLock { $0.append(Self.describe(event)) }
       }
     }
@@ -132,6 +139,8 @@ final class EventLog: @unchecked Sendable {
   deinit { task?.cancel() }
 
   var entries: [String] { state.withLock { $0 } }
+  /// `isReconnection` of every `open` event, in order.
+  var openIsReconnection: [Bool] { reconnections.withLock { $0 } }
 
   static func describe(_ event: WebSocketEvent) -> String {
     switch event {
@@ -144,7 +153,7 @@ final class EventLog: @unchecked Sendable {
     case .disconnected(let disconnection, let willReconnect):
       let cause: String
       switch disconnection {
-      case .handshakeFailed(let status): cause = "handshake(\(status.map(String.init) ?? "nil"))"
+      case .handshakeFailed(let status, _): cause = "handshake(\(status.map(String.init) ?? "nil"))"
       case .connectionTimedOut: cause = "timeout"
       case .closed(let code, _): cause = "closed(\(code))"
       case .failed: cause = "failed"

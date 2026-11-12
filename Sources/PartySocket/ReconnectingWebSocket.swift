@@ -42,6 +42,10 @@ public actor ReconnectingWebSocket {
   /// connection can never touch the current one.
   private var generation = 0
   private var openSerial = 0
+  /// Whether `close()` was the last control, so that sends can be reported as going nowhere.
+  private var hasOpened = false
+  private var closeCalled = false
+  private var didWarnAboutClosedSend = false
   private var runner: Task<Void, Never>?
   private var connection: (any WebSocketConnection)?
   private var queue: [WebSocketMessage] = []
@@ -50,8 +54,9 @@ public actor ReconnectingWebSocket {
     case connect
     case close(code: Int, reason: String?)
     case reconnect(code: Int, reason: String?)
-    case send(WebSocketMessage)
+    case send(WebSocketMessage, CheckedContinuation<SendOutcome, Never>?)
     case verifyConnection
+    case drain(CheckedContinuation<[WebSocketMessage], Never>)
   }
   /// Controls are funnelled through one stream so that they are applied in call order, which
   /// separate tasks hopping onto the actor would not guarantee.
@@ -154,7 +159,20 @@ public actor ReconnectingWebSocket {
   /// Sends a message, or keeps it for the next connection when none is open and
   /// ``ReconnectionOptions/maxEnqueuedMessages`` allows.
   public nonisolated func send(_ message: WebSocketMessage) {
-    commands.yield(.send(message))
+    commands.yield(.send(message, nil))
+  }
+
+  /// Sends a message and reports what became of it.
+  ///
+  /// PartySocket for JavaScript returns this from `send` as a boolean. Use it when a message
+  /// that could not be sent needs handling, for example rolling back an optimistic update.
+  @discardableResult
+  public nonisolated func sendReportingOutcome(_ message: WebSocketMessage) async -> SendOutcome {
+    await withCheckedContinuation { continuation in
+      if case .terminated = commands.yield(.send(message, continuation)) {
+        continuation.resume(returning: .dropped)
+      }
+    }
   }
 
   /// Sends a text message.
@@ -169,23 +187,45 @@ public actor ReconnectingWebSocket {
     commands.yield(.verifyConnection)
   }
 
+  /// Removes and returns the messages that were passed to `send(_:)` but are still waiting
+  /// for a connection.
+  ///
+  /// Useful when a socket is being replaced: the new socket can send these messages instead
+  /// of them being lost with the old one. Sends made before this call are taken into account,
+  /// because the request goes through the same queue as they do.
+  public nonisolated func drainQueuedMessages() async -> [WebSocketMessage] {
+    await withCheckedContinuation { continuation in
+      if case .terminated = commands.yield(.drain(continuation)) {
+        continuation.resume(returning: [])
+      }
+    }
+  }
+
+  private func debug(_ message: @autoclosure () -> String) {
+    options.debugLogger?(message())
+  }
+
   private func perform(_ command: Command) {
     switch command {
     case .connect:
+      closeCalled = false
+      didWarnAboutClosedSend = false
       startRunning()
     case .close(let code, let reason):
+      closeCalled = true
       stopRunning(code: code, reason: reason)
     case .reconnect(let code, let reason):
+      closeCalled = false
+      didWarnAboutClosedSend = false
       stopRunning(code: code, reason: reason)
       startRunning()
-    case .send(let message):
-      if let connection, readyState == .open {
-        connection.send(message)
-      } else if queue.count < options.maxEnqueuedMessages,
-        !options.enqueuesOnlyWhileConnecting || readyState == .connecting
-      {
-        queue.append(message)
-      }
+    case .send(let message, let continuation):
+      let outcome = deliver(message)
+      continuation?.resume(returning: outcome)
+    case .drain(let continuation):
+      let drained = queue
+      queue = []
+      continuation.resume(returning: drained)
     case .verifyConnection:
       guard let connection, readyState == .open else { return }
       Task {
@@ -197,6 +237,32 @@ public actor ReconnectingWebSocket {
       }
     }
   }
+
+  private func deliver(_ message: WebSocketMessage) -> SendOutcome {
+    if let connection, readyState == .open {
+      connection.send(message)
+      return .sent
+    }
+    if closeCalled, !didWarnAboutClosedSend {
+      // After `close()` the socket does not reconnect on its own, so this message only leaves
+      // if `connect()` or `reconnect()` is called later. A send against a closed socket
+      // usually means a stale reference is still in use.
+      didWarnAboutClosedSend = true
+      Self.logger.warning(
+        "send() was called after close(). The message is only delivered if the socket is connected again.")
+    }
+    if queue.count < options.maxEnqueuedMessages,
+      !options.enqueuesOnlyWhileConnecting || readyState == .connecting
+    {
+      debug("enqueue")
+      queue.append(message)
+      return .enqueued
+    }
+    debug("drop: not connected")
+    return .dropped
+  }
+
+  private static let logger = Logger(subsystem: "PartySocket", category: "ReconnectingWebSocket")
 
   private func startRunning() {
     guard runner == nil else { return }
@@ -236,6 +302,7 @@ public actor ReconnectingWebSocket {
         delay = .seconds(delay.seconds * Double.random(in: jitter))
       }
       overrideDelay = nil
+      debug("connect \(attempt), delay \(delay)")
       if delay > .zero {
         try? await sleep(delay)
         guard generation == self.generation else { return }
@@ -248,6 +315,7 @@ public actor ReconnectingWebSocket {
       connection = nil
       readyState = .closed
       if options.enqueuesOnlyWhileConnecting { queue = [] }
+      debug("disconnected: \(disconnection)")
       let decision = await shouldReconnect(disconnection)
       guard generation == self.generation else { return }
       let willReconnect = decision != .stop && attempt < options.maxRetries
@@ -276,7 +344,7 @@ public actor ReconnectingWebSocket {
       let request = try await makeRequest()
       connection = try await openConnection(request)
     } catch let error as WebSocketHandshakeError {
-      return .handshakeFailed(statusCode: error.statusCode)
+      return .handshakeFailed(statusCode: error.statusCode, retryAfter: error.retryAfter)
     } catch is ConnectionTimeout {
       return .connectionTimedOut
     } catch {
@@ -295,7 +363,9 @@ public actor ReconnectingWebSocket {
       connection.send(message)
     }
     queue = []
-    emit(.open)
+    debug("open")
+    emit(.open(isReconnection: hasOpened))
+    hasOpened = true
 
     let uptime = Task { [sleep, options] in
       guard (try? await sleep(options.minUptime)) != nil else { return }

@@ -24,8 +24,8 @@ let socket = PartySocket(.init(host: "party.example.com", room: "lobby"))
 Task {
   for await event in socket.events {
     switch event {
-    case .open:
-      print("connected")
+    case .open(let isReconnection):
+      print(isReconnection ? "reconnected" : "connected")
     case .message(.text(let text)):
       print("received", text)
     case .message(.data):
@@ -86,10 +86,10 @@ Some disconnections should not be retried, and some should be retried slowly:
 ```swift
 let socket = PartySocket(options) { disconnection in
   switch disconnection {
-  case .handshakeFailed(statusCode: 404):
+  case .handshakeFailed(statusCode: 404, _):
     return .stop                           // nothing to connect to
-  case .handshakeFailed(statusCode: 429):
-    return .reconnectAfter(.seconds(60))   // asked to slow down
+  case .handshakeFailed(statusCode: 429, retryAfter: let wait):
+    return .reconnectAfter(wait ?? .seconds(60))   // asked to slow down
   default:
     return .reconnect
   }
@@ -97,6 +97,15 @@ let socket = PartySocket(options) { disconnection in
 ```
 
 The closure can be `async`, so it can refresh a token after a 401 before the next attempt.
+
+### After a reconnection
+
+`.open(isReconnection: true)` is the moment to fetch whatever was missed. WebSocket messages are not sent again, so anything the server broadcast while the phone was offline is gone:
+
+```swift
+case .open(let isReconnection):
+  if isReconnection { await reloadState() }
+```
 
 ### Other servers
 
@@ -114,11 +123,54 @@ let socket = ReconnectingWebSocket {
 
 Connections are opened through the `WebSocketTransport` protocol. Pass your own implementation to drive a socket from a test without a network.
 
-## Differences from PartySocket for JavaScript
+## Coming from PartySocket for JavaScript
 
-- Events arrive as an `AsyncStream` instead of event listeners.
-- `updateProperties` is not implemented; create a new socket for a different room.
-- `PartySocket.fetch` is not implemented.
+The table follows `packages/partysocket` in [cloudflare/partykit](https://github.com/cloudflare/partykit). Where a name differs, it is because of a Swift convention or a reserved word.
+
+### Options
+
+| JavaScript | Swift | |
+|---|---|---|
+| `host`, `room`, `party`, `prefix`, `basePath`, `path`, `id` | the same names on `PartySocketOptions` | `room` is required; change it later with `updateProperties`. |
+| `protocol` | `scheme` | `protocol` is a keyword in Swift. |
+| `protocols` | `protocols` | Sent as `Sec-WebSocket-Protocol`. |
+| `query` | `query` | A closure that may be `async` and may throw. |
+| `disableNameValidation` | `disableNameValidation` | The warning goes to the unified log. |
+| `minReconnectionDelay`, `maxReconnectionDelay`, `reconnectionDelayGrowFactor`, `minUptime`, `connectionTimeout`, `maxRetries`, `maxEnqueuedMessages`, `startClosed` | the same names on `ReconnectionOptions` | Same defaults. Times are `Duration`s. |
+| `shouldReconnectOnClose` | the `shouldReconnect` policy | Sees failed handshakes and timeouts as well, and can pick the delay. |
+| `debug`, `debugLogger` | `debugLogger` | Logging is on when a logger is set. |
+| `WebSocket` | the `transport` parameter | |
+| – | `headers` | Addition. Browsers cannot set headers on a WebSocket. |
+| – | `pingInterval`, `jitter`, `enqueuesOnlyWhileConnecting` | Additions. See [Reconnection](#reconnection). |
+
+### Methods and properties
+
+| JavaScript | Swift | |
+|---|---|---|
+| `send(data)` returning a boolean | `send(_:)`, or `await sendReportingOutcome(_:)` | `send` returns at once. The outcome is `.sent`, `.enqueued` or `.dropped`. |
+| `close(code, reason)` | `close(code:reason:)` | |
+| `reconnect(code, reason)` | `reconnect(code:reason:)` | |
+| `updateProperties(options)` | `updateProperties { $0.room = "…" }` | Applies to the next attempt. Reconnection options are fixed at creation. |
+| `drainQueuedMessages()` | `await drainQueuedMessages()` | |
+| `PartySocket.fetch(options, init)` | `try await PartySocket.fetch(options) { request in … }` | |
+| `id`, `room`, `name` | `id`, `room`, `party` | |
+| `roomUrl` | `roomURL` | |
+| `readyState`, `retryCount` | `await socket.socket.readyState`, `retryCount` | There is no `closing` state. |
+| `addEventListener("open" \| "message" \| "close" \| "error")` | `for await event in socket.events` | `.open(isReconnection:)`, `.message`, `.disconnected(_:willReconnect:)`. |
+| – | `verifyConnection()` | Addition. Pings at once. |
+| `binaryType`, `bufferedAmount`, `extensions`, `protocol`, `url` | – | Not provided. Messages are `.text` or `.data`. |
+
+The React hooks (`usePartySocket`, `useWebSocket`) have no counterpart.
+
+### Behaviour that is the same
+
+- The first connection is immediate. The first retry waits `minReconnectionDelay`, and each one after that waits `reconnectionDelayGrowFactor` times longer, up to `maxReconnectionDelay`.
+- A connection has to stay open for `minUptime` before the delays start over.
+- `reconnect()` starts over without a delay.
+- Messages sent while disconnected are kept, up to `maxEnqueuedMessages`, and sent before `open` is reported.
+- After `close()`, nothing reconnects until `connect()` or `reconnect()` is called. A `send` after `close()` is kept, and logs a warning once.
+
+These are pinned by `PartySocketParityTests`, and `Scripts/integration-test.sh` runs the client against a real PartyServer room.
 
 ## License
 

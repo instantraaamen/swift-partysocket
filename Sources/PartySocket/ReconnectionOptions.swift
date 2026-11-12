@@ -35,6 +35,10 @@ public struct ReconnectionOptions: Sendable {
   /// common when a phone changes networks, is noticed when the pong does not arrive. `nil`
   /// disables it.
   public var pingInterval: Duration?
+  /// Receives a line for each step the socket takes: attempts, delays, opens, disconnections
+  /// and queued or dropped messages. `nil` disables it. This stands in for `debug` and
+  /// `debugLogger` in PartySocket for JavaScript.
+  public var debugLogger: (@Sendable (String) -> Void)?
 
   public init(
     minReconnectionDelay: Duration = .seconds(3),
@@ -47,7 +51,8 @@ public struct ReconnectionOptions: Sendable {
     startClosed: Bool = false,
     enqueuesOnlyWhileConnecting: Bool = false,
     jitter: ClosedRange<Double>? = nil,
-    pingInterval: Duration? = .seconds(30)
+    pingInterval: Duration? = .seconds(30),
+    debugLogger: (@Sendable (String) -> Void)? = nil
   ) {
     self.minReconnectionDelay = minReconnectionDelay
     self.maxReconnectionDelay = maxReconnectionDelay
@@ -60,6 +65,7 @@ public struct ReconnectionOptions: Sendable {
     self.enqueuesOnlyWhileConnecting = enqueuesOnlyWhileConnecting
     self.jitter = jitter
     self.pingInterval = pingInterval
+    self.debugLogger = debugLogger
   }
 
   /// The delay before the given attempt, before jitter. Attempt 0 is the first connection;
@@ -75,7 +81,10 @@ public struct ReconnectionOptions: Sendable {
 /// Why a connection ended or could not be opened.
 public enum Disconnection: Sendable {
   /// The server refused the upgrade, or could not be reached.
-  case handshakeFailed(statusCode: Int?)
+  ///
+  /// `retryAfter` is the server's `Retry-After` header, when it sent one. A policy can hand it
+  /// to ``ReconnectionDecision/reconnectAfter(_:)`` instead of guessing how long to wait.
+  case handshakeFailed(statusCode: Int?, retryAfter: Duration?)
   /// The handshake did not complete within ``ReconnectionOptions/connectionTimeout``.
   case connectionTimedOut
   /// The connection was closed, by the server or by this client.
@@ -98,10 +107,24 @@ public enum ReconnectionDecision: Equatable, Sendable {
 /// What a socket reports to its observers.
 public enum WebSocketEvent: Sendable {
   /// The connection is open. Sent again after every reconnection.
-  case open
+  ///
+  /// `isReconnection` is `false` for the first connection this socket opens and `true` for
+  /// every one after it. Anything the server only sends once, or anything that was missed
+  /// while disconnected, is worth fetching again when it is `true`.
+  case open(isReconnection: Bool)
   case message(WebSocketMessage)
   /// The connection ended. `willReconnect` is `false` when the socket has stopped.
   case disconnected(Disconnection, willReconnect: Bool)
+}
+
+/// What became of a message passed to ``ReconnectingWebSocket/sendReportingOutcome(_:)``.
+public enum SendOutcome: Equatable, Sendable {
+  /// The message was handed to an open connection.
+  case sent
+  /// No connection was open. The message is kept and goes out when the next one opens.
+  case enqueued
+  /// No connection was open and the options do not allow keeping the message. It is lost.
+  case dropped
 }
 
 extension Duration {

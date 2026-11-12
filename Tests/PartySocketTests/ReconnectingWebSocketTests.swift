@@ -116,7 +116,7 @@ private let pingInterval = Duration.seconds(30)
     let (socket, _, log) = makeSocket(
       transport,
       shouldReconnect: { disconnection in
-        if case .handshakeFailed(statusCode: 404) = disconnection { return .stop }
+        if case .handshakeFailed(statusCode: 404, _) = disconnection { return .stop }
         return .reconnect
       })
     socket.connect()
@@ -135,7 +135,7 @@ private let pingInterval = Duration.seconds(30)
     let (socket, sleeper, log) = makeSocket(
       transport,
       shouldReconnect: { disconnection in
-        if case .handshakeFailed(statusCode: 403) = disconnection { return .reconnectAfter(.seconds(60)) }
+        if case .handshakeFailed(statusCode: 403, _) = disconnection { return .reconnectAfter(.seconds(60)) }
         return .reconnect
       })
     socket.connect()
@@ -151,7 +151,7 @@ private let pingInterval = Duration.seconds(30)
       shouldReconnect: { disconnection in
         // Stands in for refreshing a token.
         try? await Task.sleep(for: .milliseconds(20))
-        if case .handshakeFailed(statusCode: 401) = disconnection { return .reconnect }
+        if case .handshakeFailed(statusCode: 401, _) = disconnection { return .reconnect }
         return .stop
       })
     socket.connect()
@@ -288,22 +288,23 @@ private let pingInterval = Duration.seconds(30)
 @Suite struct PartySocketOptionsTests {
   @Test func buildsThePartyURL() {
     #expect(
-      PartySocketOptions(host: "app.example.dev", room: "lobby").partyURL?.absoluteString
+      PartySocketOptions(host: "app.example.dev", room: "lobby")
+        .roomURLString
         == "wss://app.example.dev/parties/main/lobby")
     #expect(
       PartySocketOptions(host: "https://app.example.dev/", room: "lobby", party: "chat", path: "extra")
-        .partyURL?.absoluteString == "wss://app.example.dev/parties/chat/lobby/extra")
+        .roomURLString == "wss://app.example.dev/parties/chat/lobby/extra")
     #expect(
       PartySocketOptions(host: "app.example.dev", room: "lobby", basePath: "ws/lobby")
-        .partyURL?.absoluteString == "wss://app.example.dev/ws/lobby")
+        .roomURLString == "wss://app.example.dev/ws/lobby")
   }
 
   @Test func usesPlainWebSocketsLocally() {
     for host in ["localhost:8787", "127.0.0.1:8787", "192.168.1.5:8787", "10.0.0.2", "172.16.0.9"] {
-      #expect(PartySocketOptions(host: host, room: "r").partyURL?.scheme == "ws")
+      #expect(PartySocketOptions(host: host, room: "r").roomURLScheme == "ws")
     }
-    #expect(PartySocketOptions(host: "172.32.0.1", room: "r").partyURL?.scheme == "wss")
-    #expect(PartySocketOptions(host: "localhost:8787", room: "r", scheme: "wss").partyURL?.scheme == "wss")
+    #expect(PartySocketOptions(host: "172.32.0.1", room: "r").roomURLScheme == "wss")
+    #expect(PartySocketOptions(host: "localhost:8787", room: "r", scheme: "wss").roomURLScheme == "wss")
   }
 
   @Test func requestCarriesIdQueryAndHeaders() async throws {

@@ -1,0 +1,10 @@
+{
+  // A PartyServer room that the Swift client is tested against. It is never deployed.
+  "name": "swift-partysocket-integration-server",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-06-01",
+  "durable_objects": {
+    "bindings": [{ "name": "Main", "class_name": "Main" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Main"] }]
+}
