@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-13
+
 ### Added
 
 - `ReconnectingWebSocket`, with the reconnection options and defaults of PartySocket for JavaScript.
@@ -21,3 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Retry-After` is passed to the reconnection policy with a refused handshake.
 - A warning, logged once, when `send` is called after `close()`.
 - An integration test against a real PartyServer room (`Scripts/integration-test.sh`).
+
+[Unreleased]: https://github.com/instantraaamen/swift-partysocket/compare/0.1.0...HEAD
+[0.1.0]: https://github.com/instantraaamen/swift-partysocket/releases/tag/0.1.0
