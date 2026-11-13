@@ -38,6 +38,10 @@ public struct ReconnectionOptions: Sendable {
   /// Receives a line for each step the socket takes: attempts, delays, opens, disconnections
   /// and queued or dropped messages. `nil` disables it. This stands in for `debug` and
   /// `debugLogger` in PartySocket for JavaScript.
+  ///
+  /// The lines never contain the URL, the query or the header fields of a request. An error
+  /// is reduced to its domain and code, because the description of a networking error can
+  /// repeat the URL it failed for, and with it a token passed in the query.
   public var debugLogger: (@Sendable (String) -> Void)?
 
   public init(
@@ -91,6 +95,25 @@ public enum Disconnection: Sendable {
   case closed(code: Int, reason: String?)
   /// The connection broke.
   case failed(any Error)
+}
+
+extension Disconnection {
+  /// A description for ``ReconnectionOptions/debugLogger`` that cannot repeat the URL of the
+  /// request. `URLError` and other networking errors carry the failing URL, query included.
+  var logDescription: String {
+    switch self {
+    case .handshakeFailed(let statusCode, let retryAfter):
+      let status = statusCode.map(String.init) ?? "no response"
+      return retryAfter.map { "handshakeFailed(\(status), retryAfter: \($0))" } ?? "handshakeFailed(\(status))"
+    case .connectionTimedOut:
+      return "connectionTimedOut"
+    case .closed(let code, let reason):
+      return reason.map { "closed(\(code), \($0))" } ?? "closed(\(code))"
+    case .failed(let error):
+      let error = error as NSError
+      return "failed(\(error.domain) \(error.code))"
+    }
+  }
 }
 
 /// What to do after a ``Disconnection``.

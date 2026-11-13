@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `enqueuesOnlyWhileConnecting` and `verifyConnection()`.
 - `WebSocketTransport`, with a `URLSession` implementation.
 - `protocols`, `disableNameValidation`, `updateProperties`, `drainQueuedMessages()`, `roomURL` and `PartySocket.fetch`, as in PartySocket for JavaScript.
-- `debugLogger`, in place of `debug` and `debugLogger`.
+- `debugLogger`, in place of `debug` and `debugLogger`. Its lines never contain the URL, query or header fields of a request.
 - `.open(isReconnection:)`, so that state can be fetched again after a reconnection only.
 - `sendReportingOutcome(_:)`, which reports whether a message was sent, kept or dropped.
 - `Retry-After` is passed to the reconnection policy with a refused handshake.

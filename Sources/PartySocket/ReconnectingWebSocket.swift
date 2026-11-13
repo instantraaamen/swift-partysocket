@@ -315,7 +315,7 @@ public actor ReconnectingWebSocket {
       connection = nil
       readyState = .closed
       if options.enqueuesOnlyWhileConnecting { queue = [] }
-      debug("disconnected: \(disconnection)")
+      debug("disconnected: \(disconnection.logDescription)")
       let decision = await shouldReconnect(disconnection)
       guard generation == self.generation else { return }
       let willReconnect = decision != .stop && attempt < options.maxRetries
