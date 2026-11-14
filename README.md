@@ -8,6 +8,19 @@ A reconnecting WebSocket client for Swift, with the options of [PartySocket](htt
 
 It is an unofficial client and is not affiliated with Cloudflare. It speaks plain WebSocket, so it works with any server.
 
+This is what the [example app](Examples/PartySocketExample) logs when its server is stopped for about twenty seconds and started again. The socket keeps trying, a little more slowly each time, and says so when it is back:
+
+```
+13:13:37.813 open(isReconnection: false)
+13:13:37.831 message: {"type":"hello","id":"7f942da3-…","room":"lobby"}
+13:13:43.660 disconnected: failed(NSPOSIXErrorDomain 57), willReconnect: true
+13:13:46.753 disconnected: handshakeFailed(no response), willReconnect: true
+13:13:50.720 disconnected: handshakeFailed(no response), willReconnect: true
+13:13:56.113 disconnected: handshakeFailed(no response), willReconnect: true
+13:14:03.179 open(isReconnection: true)
+13:14:03.329 message: {"type":"hello","id":"7f942da3-…","room":"lobby"}
+```
+
 ## Installation
 
 ```swift

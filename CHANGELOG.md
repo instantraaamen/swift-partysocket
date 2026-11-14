@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- An example app, `Examples/PartySocketExample`, that shows the events of a connection as it drops and comes back.
+
 ## [0.1.0] - 2026-11-13
 
 ### Added

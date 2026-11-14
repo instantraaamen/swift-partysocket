@@ -8,6 +8,19 @@
 
 非公式のクライアントで、Cloudflare とは関係ありません。素の WebSocket を話すので、どのサーバにも使えます。
 
+次は、[サンプルアプリ](Examples/PartySocketExample)のサーバを 20 秒ほど止めて、また立てたときのログです。間隔を少しずつ空けながらつなぎ直し、戻ったときにそれを知らせます。
+
+```
+13:13:37.813 open(isReconnection: false)
+13:13:37.831 message: {"type":"hello","id":"7f942da3-…","room":"lobby"}
+13:13:43.660 disconnected: failed(NSPOSIXErrorDomain 57), willReconnect: true
+13:13:46.753 disconnected: handshakeFailed(no response), willReconnect: true
+13:13:50.720 disconnected: handshakeFailed(no response), willReconnect: true
+13:13:56.113 disconnected: handshakeFailed(no response), willReconnect: true
+13:14:03.179 open(isReconnection: true)
+13:14:03.329 message: {"type":"hello","id":"7f942da3-…","room":"lobby"}
+```
+
 ## 使い方
 
 ```swift
