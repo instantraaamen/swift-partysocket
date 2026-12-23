@@ -383,6 +383,13 @@ private let pingInterval = Duration.seconds(30)
     #expect(PartySocketOptions(host: "localhost:8787", room: "r", scheme: "wss").roomURLScheme == "wss")
   }
 
+  @Test func aPlusInTheQueryStaysAPlus() async throws {
+    let options = PartySocketOptions(host: "h.example", room: "r", id: "1", query: { ["token": "a+b/c=&d"] })
+    #expect(
+      try await options.makeRequest().url?.absoluteString
+        == "wss://h.example/parties/main/r?_pk=1&token=a%2Bb/c%3D%26d")
+  }
+
   /// A room name may come from a link that someone else wrote.
   @Test(arguments: [
     "..", ".", "../admin", "a/../../admin", "%2e%2e/admin", "%252e%252e/admin", "%zz/%2E%2e/admin", "..%2Fadmin", "..\\admin", "a/..",

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import Testing
@@ -130,6 +131,48 @@ final class EchoServer: @unchecked Sendable {
 
     socket.close()
     try await eventually { log.entries.last == "disconnected:closed(1000):stop" }
+  }
+
+  /// What a phone sees after it changed networks: the handshake was fine, and then nothing.
+  @Test func reconnectsWhenTheServerGoesSilent() async throws {
+    let listener = try NWListener(using: .tcp, on: .any)
+    let ready = OSAllocatedUnfairLock(initialState: false)
+    let connections = OSAllocatedUnfairLock(initialState: [NWConnection]())
+    listener.stateUpdateHandler = { state in if case .ready = state { ready.withLock { $0 = true } } }
+    listener.newConnectionHandler = { connection in
+      connections.withLock { $0.append(connection) }
+      connection.start(queue: .global())
+      connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
+        let request = String(decoding: data ?? Data(), as: UTF8.self)
+        let key =
+          request.components(separatedBy: "\r\n")
+          .first { $0.lowercased().hasPrefix("sec-websocket-key:") }?
+          .drop { $0 != ":" }.dropFirst().trimmingCharacters(in: .whitespaces) ?? ""
+        let digest = Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))
+        let response =
+          "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+          + "Sec-WebSocket-Accept: \(Data(digest).base64EncodedString())\r\n\r\n"
+        // Nothing is read or written after this.
+        connection.send(content: Data(response.utf8), completion: .idempotent)
+      }
+    }
+    listener.start(queue: .global())
+    defer {
+      listener.cancel()
+      connections.withLock { $0.forEach { $0.cancel() } }
+    }
+    try await eventually { ready.withLock { $0 } }
+
+    let transport = URLSessionWebSocketTransport()
+    defer { transport.invalidate() }
+    var options = options(port: try #require(listener.port?.rawValue))
+    options.reconnection.pongTimeout = .milliseconds(200)
+    let socket = PartySocket(options, transport: transport)
+    let log = EventLog(socket.socket)
+    socket.connect()
+    try await eventually { log.openIsReconnection.count >= 2 }
+    #expect(log.entries.contains("disconnected:closed(1001):retry"))
+    socket.close()
   }
 
   /// The header fields and the messages must not go to a host the app did not choose.

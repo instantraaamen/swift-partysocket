@@ -88,11 +88,12 @@ A room name often comes from an invitation. A name that would climb to another p
 | `maxEnqueuedMessages` | unlimited |
 | `startClosed` | `false` |
 
-and three additions:
+and four additions:
 
 | Option | Default | |
 |---|---|---|
 | `pingInterval` | 30 s | A connection that went silent when the network changed is noticed when the pong does not come back. |
+| `pongTimeout` | 15 s | How long to wait for that pong. |
 | `jitter` | none | A random factor on each delay, so that clients dropped together do not return together. |
 | `maxUnreadBytes` | 64 MiB | An observer of `events` that falls further behind loses its unread messages, and the socket reconnects. |
 
@@ -162,7 +163,7 @@ The table follows `packages/partysocket` in [cloudflare/partykit](https://github
 | `debug`, `debugLogger` | `debugLogger` | Logging is on when a logger is set. |
 | `WebSocket` | the `transport` parameter | |
 | – | `headers` | Addition. Browsers cannot set headers on a WebSocket. |
-| – | `pingInterval`, `jitter`, `enqueuesOnlyWhileConnecting`, `maxUnreadBytes` | Additions. See [Reconnection](#reconnection). |
+| – | `pingInterval`, `pongTimeout`, `jitter`, `enqueuesOnlyWhileConnecting`, `maxUnreadBytes` | Additions. See [Reconnection](#reconnection). |
 
 ### Methods and properties
 

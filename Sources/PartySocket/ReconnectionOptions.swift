@@ -35,6 +35,9 @@ public struct ReconnectionOptions: Sendable {
   /// common when a phone changes networks, is noticed when the pong does not arrive. `nil`
   /// disables it.
   public var pingInterval: Duration?
+  /// Addition: how long to wait for the pong before the connection counts as gone. This also
+  /// applies to ``ReconnectingWebSocket/verifyConnection()``.
+  public var pongTimeout: Duration
   /// Addition: how much an observer of ``ReconnectingWebSocket/events`` may leave unread, in
   /// bytes. The default is 64 MiB.
   ///
@@ -65,6 +68,7 @@ public struct ReconnectionOptions: Sendable {
     enqueuesOnlyWhileConnecting: Bool = false,
     jitter: ClosedRange<Double>? = nil,
     pingInterval: Duration? = .seconds(30),
+    pongTimeout: Duration = .seconds(15),
     maxUnreadBytes: Int = 64 * 1024 * 1024,
     debugLogger: (@Sendable (String) -> Void)? = nil
   ) {
@@ -79,6 +83,7 @@ public struct ReconnectionOptions: Sendable {
     self.enqueuesOnlyWhileConnecting = enqueuesOnlyWhileConnecting
     self.jitter = jitter
     self.pingInterval = pingInterval
+    self.pongTimeout = pongTimeout
     self.maxUnreadBytes = maxUnreadBytes
     self.debugLogger = debugLogger
   }
@@ -138,6 +143,10 @@ public enum ReconnectionDecision: Equatable, Sendable {
   case reconnect
   /// Reconnect after this delay instead of the backoff, for example when the server is
   /// refusing the client and hammering it would not help.
+  ///
+  /// A delay of zero is honoured once. If that attempt does not lead to a connection that lasts
+  /// for ``ReconnectionOptions/minUptime``, the next one waits for the usual backoff, so that a
+  /// server that sends `Retry-After: 0` is not asked again and again without a pause.
   case reconnectAfter(Duration)
   /// Stop. The socket stays closed until ``ReconnectingWebSocket/connect()`` is called.
   case stop

@@ -315,6 +315,43 @@ extension PartySocketOptions {
     #expect(await socket.readyState == .closed)
   }
 
+  /// A connection that went silent when the network changed: the ping neither returns nor fails.
+  @Test func aMissingPongReplacesTheConnection() async throws {
+    let first = FakeConnection()
+    first.goSilent()
+    let sleeper = FakeSleeper(hanging: [.seconds(4), .seconds(5)], pongTimeoutElapses: true)
+    let socket = ReconnectingWebSocket(
+      options: ReconnectionOptions(startClosed: true, pingInterval: nil),
+      transport: FakeTransport([.open(first), .open(FakeConnection())]),
+      shouldReconnect: { _ in .reconnect }, sleep: sleeper.sleep,
+      request: { URLRequest(url: URL(string: "wss://example.com/parties/main/room")!) })
+    let log = EventLog(socket)
+    socket.connect()
+    try await eventually { log.entries == ["open"] }
+    socket.verifyConnection()
+    try await eventually { log.openIsReconnection == [false, true] }
+    #expect(first.closeCode == 1001)
+  }
+
+  /// `Retry-After: 0`, followed as the README shows, asked the server again without a pause.
+  @Test func aDelayOfZeroIsHonouredOnce() async throws {
+    let transport = FakeTransport([
+      .refuseAskingToWait(429, .zero), .refuseAskingToWait(429, .zero), .refuseAskingToWait(429, .zero),
+      .open(FakeConnection()),
+    ])
+    let (socket, sleeper, log) = makeSocket(
+      transport,
+      shouldReconnect: { disconnection in
+        if case .handshakeFailed(_, retryAfter: let wait?) = disconnection { return .reconnectAfter(wait) }
+        return .reconnect
+      })
+    socket.connect()
+    try await eventually { log.entries.last == "open" }
+    let waits = sleeper.delays.filter { $0 != .seconds(4) && $0 != .seconds(5) }.map(\.seconds)
+    #expect(waits.count == 2)
+    #expect(waits.allSatisfy { $0 >= 3 })
+  }
+
   /// A failed ping and a failed receive on the same connection must lead to one attempt, not two.
   @Test func aDeadConnectionIsReplacedOnce() async throws {
     let first = FakeConnection()
