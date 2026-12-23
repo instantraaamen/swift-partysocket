@@ -11,25 +11,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An example app, `Examples/PartySocketExample`, that shows the events of a connection as it drops and comes back.
 - `Disconnection.description`, which does not repeat the URL of the request.
 - `PartySocket.fetchSession`, the session `PartySocket.fetch` uses by default.
+- `ReconnectionOptions.maxUnreadBytes` and `UnreadMessagesError`.
 
 ### Changed
 
 - `PartySocket.fetch` no longer uses `URLSession.shared` by default, but a session without a cache. It does not share cookies with `URLSession.shared` either; pass `session: .shared` for the behaviour of 0.1.0.
 - A `Disconnection` prints as a short text. For `.failed` that is the domain and the code of the error, without its message.
+- `Retry-After` is read as RFC 9110 defines it, as digits or an HTTP date. A fraction such as `1.5` is ignored. A wait of more than a day is returned as one day.
+- A redirect in answer to the handshake is not followed. The attempt fails with `.handshakeFailed(statusCode: 302, …)`, or whatever the status was.
+- A party or room name with a `.` or `..` between its slashes, escaped or not, is refused with `PartySocketError.invalidURL`. A `?` or `#` in a name is escaped instead of ending the path.
+- A host given with `wss://` or `https://` gets TLS even when it is local. Pass `ws://`, or no scheme, for a local server without it.
+- Messages that are waiting for a connection are dropped when `updateProperties` has changed the address or the id. PartySocket for JavaScript sends them to the new room. Call `drainQueuedMessages()` before the change to keep them.
+- An observer of `events` that leaves more than 64 MiB unread loses its unread messages, and the socket reconnects. Before, they were kept without a limit.
 
 ### Fixed
 
 - Printing the reason of a `.disconnected` event, as the README does, could write the query of the request to the log, and with it a token.
 - `PartySocket.fetch` left the query, the header fields and the response in the cache on disk.
-
-### Changed
-
-- `Retry-After` is read as RFC 9110 defines it, as digits or an HTTP date. A fraction such as `1.5` is ignored. A wait of more than a day is returned as one day.
-
-### Fixed
-
 - A `Retry-After` header such as `inf` or `1e30` stopped the app.
 - `ReconnectionOptions.delay(forAttempt:)` trapped when the delay was not a finite number, for example with a `minReconnectionDelay` of zero after a few thousand attempts. It now returns `maxReconnectionDelay`.
+- A host name that begins like a private address, such as `10.example.com`, was reached without TLS.
 
 ## [0.1.0] - 2026-11-13
 

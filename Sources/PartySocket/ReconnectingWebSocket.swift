@@ -24,6 +24,8 @@ public actor ReconnectingWebSocket {
   /// Decides what to do after a disconnection. It may suspend, for example to refresh a token
   /// after the server answered 401, before the next attempt is made.
   public typealias ReconnectionPolicy = @Sendable (Disconnection) async -> ReconnectionDecision
+  /// Builds a request and says which destination it leads to.
+  typealias AddressedRequestProvider = @Sendable () async throws -> (request: URLRequest, destination: Int)
   typealias Sleeper = @Sendable (Duration) async throws -> Void
 
   public private(set) var readyState: ReadyState = .closed
@@ -32,7 +34,8 @@ public actor ReconnectingWebSocket {
 
   private let options: ReconnectionOptions
   private let transport: any WebSocketTransport
-  private let makeRequest: RequestProvider
+  private let makeRequest: AddressedRequestProvider
+  private let destination: @Sendable () -> Int
   private let shouldReconnect: ReconnectionPolicy
   private let sleep: Sleeper
 
@@ -48,21 +51,25 @@ public actor ReconnectingWebSocket {
   private var didWarnAboutClosedSend = false
   private var runner: Task<Void, Never>?
   private var connection: (any WebSocketConnection)?
-  private var queue: [WebSocketMessage] = []
+  /// The destination the current connection leads to. Destinations are numbered as they change.
+  private var connectedDestination = 0
+  private var queue: [(message: WebSocketMessage, destination: Int)] = []
 
   private enum Command: Sendable {
     case connect
     case close(code: Int, reason: String?)
     case reconnect(code: Int, reason: String?)
-    case send(WebSocketMessage, CheckedContinuation<SendOutcome, Never>?)
+    case send(WebSocketMessage, destination: Int, CheckedContinuation<SendOutcome, Never>?)
     case verifyConnection
     case drain(CheckedContinuation<[WebSocketMessage], Never>)
   }
   /// Controls are funnelled through one stream so that they are applied in call order, which
   /// separate tasks hopping onto the actor would not guarantee.
   private nonisolated let commands: AsyncStream<Command>.Continuation
-  private let observers = OSAllocatedUnfairLock(
-    initialState: [UUID: AsyncStream<WebSocketEvent>.Continuation]())
+  private struct Observer: Sendable {
+    weak var buffer: EventBuffer?
+  }
+  private let observers = OSAllocatedUnfairLock(initialState: [Observer]())
 
   /// Creates a socket and, unless ``ReconnectionOptions/startClosed`` is set, starts connecting.
   ///
@@ -94,9 +101,24 @@ public actor ReconnectingWebSocket {
     sleep: @escaping Sleeper,
     request: @escaping RequestProvider
   ) {
+    self.init(
+      options: options, transport: transport, shouldReconnect: shouldReconnect, sleep: sleep,
+      destination: { 0 }, addressedRequest: { (try await request(), 0) })
+  }
+
+  /// - Parameter destination: The number of the destination that messages sent now are meant for.
+  init(
+    options: ReconnectionOptions,
+    transport: any WebSocketTransport,
+    shouldReconnect: @escaping ReconnectionPolicy,
+    sleep: @escaping Sleeper = { try await Task.sleep(for: $0) },
+    destination: @escaping @Sendable () -> Int,
+    addressedRequest: @escaping AddressedRequestProvider
+  ) {
     self.options = options
     self.transport = transport
-    self.makeRequest = request
+    self.makeRequest = addressedRequest
+    self.destination = destination
     self.shouldReconnect = shouldReconnect
     self.sleep = sleep
     let (stream, commands) = AsyncStream.makeStream(of: Command.self)
@@ -122,21 +144,29 @@ public actor ReconnectingWebSocket {
 
   /// The socket's events. Each access returns a new stream, and every stream receives every
   /// event from the moment it is created.
+  ///
+  /// Events wait in memory until they are read, so read them quickly and do slow work
+  /// elsewhere. ``ReconnectionOptions/maxUnreadBytes`` says what happens to a stream that
+  /// falls too far behind.
   public nonisolated var events: AsyncStream<WebSocketEvent> {
-    AsyncStream { continuation in
-      let id = UUID()
-      observers.withLock { $0[id] = continuation }
-      continuation.onTermination = { [observers] _ in
-        observers.withLock { $0[id] = nil }
-      }
+    // The stream owns the buffer. Once the stream is gone, so is the buffer.
+    let buffer = EventBuffer()
+    observers.withLock { observers in
+      observers.removeAll { $0.buffer == nil }
+      observers.append(Observer(buffer: buffer))
     }
+    return AsyncStream(unfolding: { await buffer.next() }, onCancel: { buffer.cancel() })
   }
 
-  private func emit(_ event: WebSocketEvent) {
-    let continuations = observers.withLock { Array($0.values) }
-    for continuation in continuations {
-      continuation.yield(event)
+  /// - Returns: `false` when an observer had no room left for the event.
+  @discardableResult
+  private func emit(_ event: WebSocketEvent) -> Bool {
+    let buffers = observers.withLock { $0.compactMap(\.buffer) }
+    var fits = true
+    for buffer in buffers where !buffer.append(event, limit: options.maxUnreadBytes) {
+      fits = false
     }
+    return fits
   }
 
   // MARK: Controlling
@@ -159,7 +189,7 @@ public actor ReconnectingWebSocket {
   /// Sends a message, or keeps it for the next connection when none is open and
   /// ``ReconnectionOptions/maxEnqueuedMessages`` allows.
   public nonisolated func send(_ message: WebSocketMessage) {
-    commands.yield(.send(message, nil))
+    commands.yield(.send(message, destination: destination(), nil))
   }
 
   /// Sends a message and reports what became of it.
@@ -169,7 +199,7 @@ public actor ReconnectingWebSocket {
   @discardableResult
   public nonisolated func sendReportingOutcome(_ message: WebSocketMessage) async -> SendOutcome {
     await withCheckedContinuation { continuation in
-      if case .terminated = commands.yield(.send(message, continuation)) {
+      if case .terminated = commands.yield(.send(message, destination: destination(), continuation)) {
         continuation.resume(returning: .dropped)
       }
     }
@@ -219,11 +249,11 @@ public actor ReconnectingWebSocket {
       didWarnAboutClosedSend = false
       stopRunning(code: code, reason: reason)
       startRunning()
-    case .send(let message, let continuation):
-      let outcome = deliver(message)
+    case .send(let message, let destination, let continuation):
+      let outcome = deliver(message, to: destination)
       continuation?.resume(returning: outcome)
     case .drain(let continuation):
-      let drained = queue
+      let drained = queue.map(\.message)
       queue = []
       continuation.resume(returning: drained)
     case .verifyConnection:
@@ -238,8 +268,13 @@ public actor ReconnectingWebSocket {
     }
   }
 
-  private func deliver(_ message: WebSocketMessage) -> SendOutcome {
+  private func deliver(_ message: WebSocketMessage, to destination: Int) -> SendOutcome {
     if let connection, readyState == .open {
+      // Sent before the destination changed, and overtaken by the new connection.
+      guard destination >= connectedDestination else {
+        debug("drop: meant for an earlier destination")
+        return .dropped
+      }
       connection.send(message)
       return .sent
     }
@@ -255,7 +290,7 @@ public actor ReconnectingWebSocket {
       !options.enqueuesOnlyWhileConnecting || readyState == .connecting
     {
       debug("enqueue")
-      queue.append(message)
+      queue.append((message, destination))
       return .enqueued
     }
     debug("drop: not connected")
@@ -340,8 +375,10 @@ public actor ReconnectingWebSocket {
   /// Opens one connection and reads from it until it ends. Returns why it ended.
   private func connectAndReceive(_ generation: Int) async -> Disconnection {
     let connection: any WebSocketConnection
+    let destination: Int
     do {
-      let request = try await makeRequest()
+      let request: URLRequest
+      (request, destination) = try await makeRequest()
       connection = try await openConnection(request)
     } catch let error as WebSocketHandshakeError {
       return .handshakeFailed(statusCode: error.statusCode, retryAfter: error.retryAfter)
@@ -356,11 +393,16 @@ public actor ReconnectingWebSocket {
     }
 
     self.connection = connection
+    connectedDestination = destination
     readyState = .open
     openSerial += 1
     let serial = openSerial
-    for message in queue {
-      connection.send(message)
+    for (message, intended) in queue {
+      if intended >= destination {
+        connection.send(message)
+      } else {
+        debug("drop: meant for an earlier destination")
+      }
     }
     queue = []
     debug("open")
@@ -395,7 +437,11 @@ public actor ReconnectingWebSocket {
       while true {
         let message = try await connection.receive()
         guard generation == self.generation else { return .closed(code: 1000, reason: nil) }
-        emit(.message(message))
+        guard emit(.message(message)) else {
+          debug("an observer has too many unread messages")
+          connection.close(code: 1001, reason: "too many unread messages")
+          return .failed(UnreadMessagesError())
+        }
       }
     } catch let error as WebSocketCloseError {
       return .closed(code: error.code, reason: error.reason)

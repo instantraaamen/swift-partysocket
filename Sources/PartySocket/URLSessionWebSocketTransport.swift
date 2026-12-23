@@ -52,6 +52,18 @@ public final class URLSessionWebSocketTransport: NSObject, WebSocketTransport, U
     finish(webSocketTask, with: .success(()))
   }
 
+  /// Refuses to follow a redirect, as a browser does. The header fields and every message would
+  /// go to a host the app did not choose. The attempt fails with the status of the redirect.
+  public func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest,
+    completionHandler: @escaping @Sendable (URLRequest?) -> Void
+  ) {
+    completionHandler(nil)
+  }
+
   public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
     // Only reached before the handshake completes; afterwards nothing is pending.
     let response = task.response as? HTTPURLResponse

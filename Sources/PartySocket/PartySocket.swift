@@ -15,7 +15,13 @@ public final class PartySocket: Sendable {
   /// The reconnecting socket underneath.
   public let socket: ReconnectingWebSocket
 
-  private let options: OSAllocatedUnfairLock<PartySocketOptions>
+  private struct State: Sendable {
+    var options: PartySocketOptions
+    /// Goes up when the options lead somewhere else, so that a message is not delivered to a
+    /// room it was not meant for.
+    var destination = 0
+  }
+  private let state: OSAllocatedUnfairLock<State>
 
   /// Creates a socket and, unless ``ReconnectionOptions/startClosed`` is set, starts connecting.
   ///
@@ -29,26 +35,30 @@ public final class PartySocket: Sendable {
     transport: any WebSocketTransport = URLSessionWebSocketTransport.shared,
     shouldReconnect: @escaping ReconnectingWebSocket.ReconnectionPolicy = { _ in .reconnect }
   ) {
-    let box = OSAllocatedUnfairLock(initialState: options)
-    self.options = box
+    let state = OSAllocatedUnfairLock(initialState: State(options: options))
+    self.state = state
     socket = ReconnectingWebSocket(
       options: options.reconnection,
       transport: transport,
       shouldReconnect: shouldReconnect,
-      request: { try await box.withLock { $0 }.makeRequest() }
+      destination: { state.withLock { $0.destination } },
+      addressedRequest: {
+        let current = state.withLock { $0 }
+        return (try await current.options.makeRequest(), current.destination)
+      }
     )
     Self.warnAboutNames(in: options)
   }
 
   /// The connection id, sent to the server as `_pk`.
-  public var id: String { options.withLock { $0.id } }
+  public var id: String { state.withLock { $0.options.id } }
   /// The room this socket connects to.
-  public var room: String { options.withLock { $0.room } }
+  public var room: String { state.withLock { $0.options.room } }
   /// The party this socket connects to.
-  public var party: String { options.withLock { $0.party } }
+  public var party: String { state.withLock { $0.options.party } }
   /// The URL of the room, without the query. The same as `roomUrl` in PartySocket for
   /// JavaScript.
-  public var roomURL: URL? { options.withLock { try? $0.roomURL() } }
+  public var roomURL: URL? { state.withLock { try? $0.options.roomURL() } }
 
   /// Changes where the socket connects to.
   ///
@@ -60,12 +70,18 @@ public final class PartySocket: Sendable {
   /// socket.reconnect()
   /// ```
   ///
+  /// Messages that are still waiting when the address or the id changes are dropped at the next
+  /// connection, because they were meant for the old one. Take them out first with
+  /// ``drainQueuedMessages()`` to send them again.
+  ///
   /// Changes to ``PartySocketOptions/reconnection`` are ignored; the reconnection options are
   /// fixed when the socket is created.
   public func updateProperties(_ update: @Sendable (inout PartySocketOptions) -> Void) {
-    let updated = options.withLock { options -> PartySocketOptions in
-      update(&options)
-      return options
+    let updated = state.withLock { state -> PartySocketOptions in
+      let previous = PartyAddress.destination(of: state.options)
+      update(&state.options)
+      if PartyAddress.destination(of: state.options) != previous { state.destination += 1 }
+      return state.options
     }
     Self.warnAboutNames(in: updated)
   }

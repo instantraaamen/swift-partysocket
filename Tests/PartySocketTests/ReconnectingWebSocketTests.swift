@@ -285,6 +285,70 @@ private let pingInterval = Duration.seconds(30)
   }
 }
 
+@Suite struct UnreadMessagesTests {
+  /// An observer that does not read must not fill the memory. It loses its messages, and the
+  /// socket reconnects so that everyone knows to fetch what was missed.
+  @Test func disconnectsWhenAnObserverFallsBehind() async throws {
+    let first = FakeConnection()
+    let transport = FakeTransport([.open(first), .open(FakeConnection())])
+    let sleeper = FakeSleeper(hanging: [timeout, uptime])
+    let socket = ReconnectingWebSocket(
+      options: ReconnectionOptions(startClosed: true, pingInterval: nil, maxUnreadBytes: 1000),
+      transport: transport, shouldReconnect: { _ in .reconnect }, sleep: sleeper.sleep,
+      request: { URLRequest(url: URL(string: "wss://example.com/parties/main/room")!) })
+    let slow = socket.events
+    let log = EventLog(socket)
+    socket.connect()
+    try await eventually { log.entries == ["open"] }
+
+    for _ in 0..<20 { first.deliver(String(repeating: "x", count: 100)) }
+    try await eventually { log.openIsReconnection == [false, true] }
+    #expect(first.closeCode == 1001)
+    #expect(log.entries.contains("disconnected:failed:retry"))
+
+    var seen: [String] = []
+    for await event in slow {
+      seen.append(EventLog.describe(event))
+      if seen.count == 3 { break }
+    }
+    #expect(seen == ["open", "disconnected:failed:retry", "open"])
+  }
+
+  @Test func anObserverThatIsGoneDoesNotCount() async throws {
+    let connection = FakeConnection()
+    let socket = ReconnectingWebSocket(
+      options: ReconnectionOptions(startClosed: true, pingInterval: nil, maxUnreadBytes: 1000),
+      transport: FakeTransport([.open(connection)]),
+      request: { URLRequest(url: URL(string: "wss://example.com/parties/main/room")!) })
+    _ = socket.events
+    let log = EventLog(socket)
+    socket.connect()
+    try await eventually { log.entries == ["open"] }
+    for index in 0..<50 {
+      connection.deliver(String(repeating: "x", count: 100))
+      try await eventually { log.entries.count == index + 2 }
+    }
+    #expect(connection.closeCode == nil)
+  }
+
+  @Test func readsInOrderAndEndsWithItsTask() async throws {
+    let buffer = EventBuffer()
+    for index in 0..<5 { #expect(buffer.append(.message(.text("\(index)")), limit: 1000)) }
+    #expect(await buffer.next().map(EventLog.describe) == "message:0")
+    #expect(buffer.append(.message(.text("5")), limit: 1000))
+    for index in 1...5 { #expect(await buffer.next().map(EventLog.describe) == "message:\(index)") }
+
+    let socket = ReconnectingWebSocket(
+      options: ReconnectionOptions(startClosed: true), transport: FakeTransport(),
+      request: { URLRequest(url: URL(string: "wss://example.com")!) })
+    let events = socket.events
+    let reader = Task { for await _ in events {} }
+    try await Task.sleep(for: .milliseconds(20))
+    reader.cancel()
+    await reader.value
+  }
+}
+
 @Suite struct PartySocketOptionsTests {
   @Test func buildsThePartyURL() {
     #expect(
@@ -304,7 +368,37 @@ private let pingInterval = Duration.seconds(30)
       #expect(PartySocketOptions(host: host, room: "r").roomURLScheme == "ws")
     }
     #expect(PartySocketOptions(host: "172.32.0.1", room: "r").roomURLScheme == "wss")
+    // Names that only begin like a private address.
+    for host in ["10.example.com", "192.168.example.com", "172.16.example.com", "10.0.0.2.example.com"] {
+      #expect(PartySocketOptions(host: host, room: "r").roomURLScheme == "wss")
+    }
+    // TLS that was asked for is not taken away.
+    for host in ["wss://10.0.0.2", "https://localhost:8787"] {
+      #expect(PartySocketOptions(host: host, room: "r").roomURLScheme == "wss")
+    }
+    #expect(PartySocketOptions(host: "http://10.0.0.2", room: "r").roomURLScheme == "ws")
     #expect(PartySocketOptions(host: "localhost:8787", room: "r", scheme: "wss").roomURLScheme == "wss")
+  }
+
+  /// A room name may come from a link that someone else wrote.
+  @Test(arguments: [
+    "..", ".", "../admin", "a/../../admin", "%2e%2e/admin", "%252e%252e/admin", "%zz/%2E%2e/admin", "..%2Fadmin", "..\\admin", "a/..",
+  ])
+  func aNameCannotClimbOutOfItsPath(name: String) {
+    #expect(throws: PartySocketError.invalidURL) { try PartySocketOptions(host: "h.example", room: name).roomURL() }
+    #expect(throws: PartySocketError.invalidURL) {
+      try PartySocketOptions(host: "h.example", room: "r", party: name).roomURL()
+    }
+  }
+
+  @Test func aNameCannotCutThePathOff() {
+    #expect(
+      PartySocketOptions(host: "h.example", room: "what?#1", path: "extra").roomURLString
+        == "wss://h.example/parties/main/what%3F%231/extra")
+    // Slashes, escapes and dots inside a name stay as they are.
+    for name in ["a/b", "a%20b", "v1.2", "...", "a..b"] {
+      #expect(PartySocketOptions(host: "h.example", room: name).roomURLString == "wss://h.example/parties/main/\(name)")
+    }
   }
 
   @Test func requestCarriesIdQueryAndHeaders() async throws {

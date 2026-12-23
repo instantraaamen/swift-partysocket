@@ -132,6 +132,37 @@ final class EchoServer: @unchecked Sendable {
     try await eventually { log.entries.last == "disconnected:closed(1000):stop" }
   }
 
+  /// The header fields and the messages must not go to a host the app did not choose.
+  @Test func doesNotFollowARedirect() async throws {
+    let target = try EchoServer()
+    try await target.start()
+    defer { target.stop() }
+
+    let listener = try NWListener(using: .tcp, on: .any)
+    let ready = OSAllocatedUnfairLock(initialState: false)
+    let location = "http://127.0.0.1:\(target.port)/elsewhere"
+    listener.stateUpdateHandler = { state in if case .ready = state { ready.withLock { $0 = true } } }
+    listener.newConnectionHandler = { connection in
+      connection.start(queue: .global())
+      connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { _, _, _, _ in
+        let response = "HTTP/1.1 302 Found\r\nLocation: \(location)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+      }
+    }
+    listener.start(queue: .global())
+    defer { listener.cancel() }
+    try await eventually { ready.withLock { $0 } }
+
+    let transport = URLSessionWebSocketTransport()
+    defer { transport.invalidate() }
+    let port = try #require(listener.port?.rawValue)
+    let socket = PartySocket(options(port: port), transport: transport, shouldReconnect: { _ in .stop })
+    let log = EventLog(socket.socket)
+    socket.connect()
+    try await eventually { log.entries == ["disconnected:handshake(302):stop"] }
+    #expect(target.requestedPaths.isEmpty)
+  }
+
   @Test func reportsARefusedConnection() async throws {
     // Nothing listens on the port once the server has stopped.
     let server = try EchoServer()
