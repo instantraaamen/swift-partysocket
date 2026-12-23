@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - An example app, `Examples/PartySocketExample`, that shows the events of a connection as it drops and comes back.
+- `Disconnection.description`, which does not repeat the URL of the request.
+- `PartySocket.fetchSession`, the session `PartySocket.fetch` uses by default.
+
+### Changed
+
+- `PartySocket.fetch` no longer uses `URLSession.shared` by default, but a session without a cache. It does not share cookies with `URLSession.shared` either; pass `session: .shared` for the behaviour of 0.1.0.
+- A `Disconnection` prints as a short text. For `.failed` that is the domain and the code of the error, without its message.
+
+### Fixed
+
+- Printing the reason of a `.disconnected` event, as the README does, could write the query of the request to the log, and with it a token.
+- `PartySocket.fetch` left the query, the header fields and the response in the cache on disk.
 
 ### Changed
 

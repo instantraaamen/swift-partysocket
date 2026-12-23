@@ -100,10 +100,12 @@ public enum Disconnection: Sendable {
   case failed(any Error)
 }
 
-extension Disconnection {
-  /// A description for ``ReconnectionOptions/debugLogger`` that cannot repeat the URL of the
-  /// request. `URLError` and other networking errors carry the failing URL, query included.
-  var logDescription: String {
+extension Disconnection: CustomStringConvertible {
+  /// A description that is safe to log: it cannot repeat the URL of the request.
+  ///
+  /// `URLError` and other networking errors carry the failing URL, query included. Printing the
+  /// error of ``failed(_:)`` itself still shows it.
+  public var description: String {
     switch self {
     case .handshakeFailed(let statusCode, let retryAfter):
       let status = statusCode.map(String.init) ?? "no response"

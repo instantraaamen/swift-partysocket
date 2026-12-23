@@ -101,6 +101,16 @@ public final class PartySocket: Sendable {
 }
 
 extension PartySocket {
+  /// The session ``fetch(_:session:configure:)`` uses unless it is given another one.
+  ///
+  /// `URLSession.shared` writes the URL with its query, the header fields and the response to a
+  /// cache on disk. This one keeps cookies and credentials in memory and has no cache.
+  public static let fetchSession: URLSession = {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.urlCache = nil
+    return URLSession(configuration: configuration)
+  }()
+
   /// Sends an HTTP request to a party, addressed the same way as a socket.
   ///
   /// ```swift
@@ -114,12 +124,13 @@ extension PartySocket {
   ///
   /// - Parameters:
   ///   - options: Where the party lives.
-  ///   - session: The session that performs the request.
+  ///   - session: The session that performs the request. The default stores nothing on disk and
+  ///     does not share cookies with `URLSession.shared`.
   ///   - configure: Adjusts the request before it is sent, for example its method and body.
   /// - Returns: The body and the response.
   public static func fetch(
     _ options: PartyFetchOptions,
-    session: URLSession = .shared,
+    session: URLSession = fetchSession,
     configure: (inout URLRequest) throws -> Void = { _ in }
   ) async throws -> (Data, URLResponse) {
     var request = try await options.makeRequest()
