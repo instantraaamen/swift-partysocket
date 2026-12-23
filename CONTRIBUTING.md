@@ -6,7 +6,7 @@ Thank you for helping out.
 
 - Open an issue first for anything larger than a small fix, so the approach can be agreed on.
 - Run `swift test`. The package builds for iOS as well; `xcodebuild build -scheme swift-partysocket -destination 'generic/platform=iOS Simulator'` checks that.
-- Run `Scripts/integration-test.sh` when you touch the connection or the URL. It starts a PartyServer room with `wrangler dev` and needs Node.js.
+- Run `Scripts/integration-test.sh` when you touch the connection or the URL. It starts a PartyServer room with `wrangler dev` and needs Node.js 22.19 or later.
 - Add or update tests for the behaviour you change. A fix for something that went wrong in a real app gets a test that reproduces it, in `FieldRequirementTests`.
 - Add a line to the Unreleased section of `CHANGELOG.md`.
 
