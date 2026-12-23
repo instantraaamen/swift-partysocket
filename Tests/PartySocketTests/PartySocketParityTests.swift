@@ -209,6 +209,38 @@ extension PartySocketOptions {
       WebSocketHandshakeError.retryAfter(fromHeader: "Fri, 15 Jan 2027 07:00:00 GMT", now: now) == .zero)
   }
 
+  /// `Double` reads all of these, and `Duration.seconds` traps on a value it cannot represent.
+  /// A header sent by a server must not be able to stop the app.
+  @Test(arguments: ["inf", "infinity", "nan", "1e400", "1e30", "-1", "+1", "1.5", "0x10", "\u{0661}\u{0662}"])
+  func ignoresARetryAfterThatIsNotPlainDigits(header: String) {
+    #expect(WebSocketHandshakeError.retryAfter(fromHeader: header) == nil)
+  }
+
+  @Test func capsRetryAfterAtOneDay() {
+    #expect(WebSocketHandshakeError.retryAfter(fromHeader: "86400") == .seconds(86_400))
+    #expect(WebSocketHandshakeError.retryAfter(fromHeader: "86401") == .seconds(86_400))
+    // Long enough to be infinite as a `Double`.
+    #expect(
+      WebSocketHandshakeError.retryAfter(fromHeader: String(repeating: "9", count: 400)) == .seconds(86_400))
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    #expect(
+      WebSocketHandshakeError.retryAfter(fromHeader: "Fri, 31 Dec 9999 23:59:59 GMT", now: now)
+        == .seconds(86_400))
+  }
+
+  @Test func aDelayThatIsNotFiniteBecomesTheLongestDelay() {
+    // 0 * infinity is not a number, and neither is anything grown by one.
+    let fromZero = ReconnectionOptions(minReconnectionDelay: .zero)
+    #expect(fromZero.delay(forAttempt: 2) == .zero)
+    #expect(fromZero.delay(forAttempt: 10_000) == .seconds(10))
+    #expect(ReconnectionOptions().delay(forAttempt: .max) == .seconds(10))
+    for factor in [Double.infinity, -.infinity, .nan] {
+      let options = ReconnectionOptions(reconnectionDelayGrowFactor: factor)
+      #expect(options.delay(forAttempt: 2) == .seconds(10))
+    }
+    #expect(ReconnectionOptions(reconnectionDelayGrowFactor: -2).delay(forAttempt: 100) == .zero)
+  }
+
   /// A message sent after `close()` must not bring the connection back. A late send after the
   /// user left a room once reconnected to it and kept them listed as a participant.
   @Test func aSendAfterCloseDoesNotReconnect() async throws {

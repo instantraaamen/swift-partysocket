@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An example app, `Examples/PartySocketExample`, that shows the events of a connection as it drops and comes back.
 
+### Changed
+
+- `Retry-After` is read as RFC 9110 defines it, as digits or an HTTP date. A fraction such as `1.5` is ignored. A wait of more than a day is returned as one day.
+
+### Fixed
+
+- A `Retry-After` header such as `inf` or `1e30` stopped the app.
+- `ReconnectionOptions.delay(forAttempt:)` trapped when the delay was not a finite number, for example with a `minReconnectionDelay` of zero after a few thousand attempts. It now returns `maxReconnectionDelay`.
+
 ## [0.1.0] - 2026-11-13
 
 ### Added

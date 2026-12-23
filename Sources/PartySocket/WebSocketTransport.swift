@@ -31,18 +31,25 @@ public struct WebSocketHandshakeError: Error, Sendable {
     self.underlying = underlying
   }
 
-  /// Reads a `Retry-After` header, which is either a number of seconds or an HTTP date.
+  /// The longest wait read from a `Retry-After` header, in seconds.
+  private static let longestRetryAfter: Double = 86_400
+
+  /// Reads a `Retry-After` header, which is either a whole number of seconds or an HTTP date.
+  ///
+  /// Anything else is ignored. A wait of more than a day is returned as one day: the header
+  /// comes from the server, and a `Duration` traps on a number too large for it.
   public static func retryAfter(fromHeader value: String?, now: Date = Date()) -> Duration? {
     guard let value = value?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
-    if let seconds = Double(value) {
-      return seconds >= 0 ? .seconds(seconds) : nil
+    // RFC 9110 allows digits only. `Double` on its own also reads "inf", "nan" and "1e30".
+    if value.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }) {
+      return Double(value).map { .seconds(min($0, longestRetryAfter)) }
     }
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.timeZone = TimeZone(identifier: "GMT")
     formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
     guard let date = formatter.date(from: value) else { return nil }
-    return .seconds(max(0, date.timeIntervalSince(now)))
+    return .seconds(min(max(0, date.timeIntervalSince(now)), longestRetryAfter))
   }
 }
 

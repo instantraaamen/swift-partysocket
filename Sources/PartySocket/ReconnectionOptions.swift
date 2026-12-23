@@ -78,7 +78,10 @@ public struct ReconnectionOptions: Sendable {
   public func delay(forAttempt attempt: Int) -> Duration {
     guard attempt > 0 else { return .zero }
     let seconds = minReconnectionDelay.seconds * pow(reconnectionDelayGrowFactor, Double(attempt - 1))
-    return .seconds(min(seconds, maxReconnectionDelay.seconds))
+    // The power overflows to infinity after enough attempts, and zero times infinity is not a
+    // number. `Duration` traps on both, and on a large negative number.
+    guard seconds.isFinite else { return maxReconnectionDelay }
+    return .seconds(min(max(seconds, 0), maxReconnectionDelay.seconds))
   }
 }
 
