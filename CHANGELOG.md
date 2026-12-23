@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Disconnection.description`, which does not repeat the URL of the request.
 - `PartySocket.fetchSession`, the session `PartySocket.fetch` uses by default.
 - `ReconnectionOptions.maxUnreadBytes` and `UnreadMessagesError`.
+- `ReconnectionOptions.pongTimeout`, 15 seconds by default.
 
 ### Changed
 
@@ -30,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `PartySocket.fetch` left the query, the header fields and the response in the cache on disk.
 - A `Retry-After` header such as `inf` or `1e30` stopped the app.
 - `ReconnectionOptions.delay(forAttempt:)` trapped when the delay was not a finite number, for example with a `minReconnectionDelay` of zero after a few thousand attempts. It now returns `maxReconnectionDelay`.
+- A connection that went silent was not noticed: a ping without a pong waited for ever. It is closed after `pongTimeout`, and the socket reconnects.
+- A policy that followed `Retry-After: 0` reconnected without a pause for as long as the server sent it. A delay of zero is honoured once, and then the backoff applies.
+- A `+` in a query value is escaped. Servers read it as a space, which broke tokens in base64.
 - A host name that begins like a private address, such as `10.example.com`, was reached without TLS.
 
 ## [0.1.0] - 2026-11-13

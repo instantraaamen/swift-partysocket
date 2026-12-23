@@ -258,12 +258,8 @@ public actor ReconnectingWebSocket {
       continuation.resume(returning: drained)
     case .verifyConnection:
       guard let connection, readyState == .open else { return }
-      Task {
-        do {
-          try await connection.ping()
-        } catch {
-          connection.close(code: 1001, reason: "ping failed")
-        }
+      Task { [sleep, options] in
+        await Self.ping(connection, timeout: options.pongTimeout, sleep: sleep)
       }
     }
   }
@@ -330,6 +326,7 @@ public actor ReconnectingWebSocket {
 
   private func run(_ generation: Int) async {
     var overrideDelay: Duration?
+    var hasSkippedDelay = false
 
     while generation == self.generation {
       guard attempt < options.maxRetries else { break }
@@ -363,6 +360,9 @@ public actor ReconnectingWebSocket {
       case .reconnect:
         break
       case .reconnectAfter(let delay):
+        // The attempt is 0 again once a connection has lasted.
+        if delay <= .zero, hasSkippedDelay, attempt > 0 { break }
+        hasSkippedDelay = delay <= .zero
         overrideDelay = delay
       case .stop:
         runner = nil
@@ -418,17 +418,10 @@ public actor ReconnectingWebSocket {
       self.acceptOpen(serial)
     }
     let ping = options.pingInterval.map { interval in
-      Task { [sleep] in
+      Task { [sleep, options] in
         while !Task.isCancelled {
           guard (try? await sleep(interval)) != nil else { return }
-          do {
-            try await connection.ping()
-          } catch {
-            // No pong: the connection is gone even though no close was seen. Closing it
-            // makes the pending receive fail, which starts the reconnection.
-            if !Task.isCancelled { connection.close(code: 1001, reason: "ping failed") }
-            return
-          }
+          guard await Self.ping(connection, timeout: options.pongTimeout, sleep: sleep) else { return }
         }
       }
     }
@@ -451,6 +444,29 @@ public actor ReconnectingWebSocket {
       return .closed(code: error.code, reason: error.reason)
     } catch {
       return .failed(error)
+    }
+  }
+
+  /// Pings, and closes the connection when no pong comes back in time.
+  ///
+  /// Without a pong the connection is gone even though no close was seen. Closing it makes the
+  /// pending receive fail, which starts the reconnection. A ping on a connection that went
+  /// silent neither returns nor fails, so the time limit does the closing itself.
+  @discardableResult
+  private static func ping(
+    _ connection: any WebSocketConnection, timeout: Duration, sleep: @escaping Sleeper
+  ) async -> Bool {
+    let limit = Task {
+      guard (try? await sleep(timeout)) != nil, !Task.isCancelled else { return }
+      connection.close(code: 1001, reason: "no pong")
+    }
+    defer { limit.cancel() }
+    do {
+      try await connection.ping()
+      return true
+    } catch {
+      if !Task.isCancelled { connection.close(code: 1001, reason: "ping failed") }
+      return false
     }
   }
 

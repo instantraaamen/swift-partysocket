@@ -9,6 +9,7 @@ final class FakeConnection: WebSocketConnection, @unchecked Sendable {
     var closeCode: Int?
     var pingError: (any Error)?
     var pings = 0
+    var isSilent = false
   }
 
   let state = OSAllocatedUnfairLock(initialState: State())
@@ -40,10 +41,11 @@ final class FakeConnection: WebSocketConnection, @unchecked Sendable {
   }
 
   func ping() async throws {
-    let error = state.withLock { state -> (any Error)? in
+    let (error, isSilent) = state.withLock { state -> ((any Error)?, Bool) in
       state.pings += 1
-      return state.pingError
+      return (state.pingError, state.isSilent)
     }
+    if isSilent { try await Task.sleep(for: .seconds(3600)) }
     if let error { throw error }
   }
 
@@ -58,6 +60,7 @@ final class FakeConnection: WebSocketConnection, @unchecked Sendable {
     continuation.finish(throwing: WebSocketCloseError(code: code, reason: reason))
   }
   func breakConnection() { continuation.finish(throwing: URLError(.networkConnectionLost)) }
+  func goSilent() { state.withLock { $0.isSilent = true } }
   func failPings() { state.withLock { $0.pingError = URLError(.timedOut) } }
 }
 
@@ -102,8 +105,9 @@ final class FakeSleeper: @unchecked Sendable {
   private let state = OSAllocatedUnfairLock(initialState: [Duration]())
   let hanging: Set<Duration>
 
-  init(hanging: Set<Duration>) {
-    self.hanging = hanging
+  /// The time limit for a pong only elapses in tests that ask for it.
+  init(hanging: Set<Duration>, pongTimeoutElapses: Bool = false) {
+    self.hanging = pongTimeoutElapses ? hanging : hanging.union([ReconnectionOptions().pongTimeout])
   }
 
   var delays: [Duration] { state.withLock { $0 } }

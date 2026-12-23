@@ -256,6 +256,8 @@ struct PartyAddress {
     }
     let items = defaults + query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
     components.queryItems = items.isEmpty ? nil : items
+    // A plus is allowed in a query, and most servers read it as a space. Tokens in base64 have it.
+    components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     guard let url = components.url else { throw PartySocketError.invalidURL }
     return url
   }
