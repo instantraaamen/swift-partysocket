@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `PartySocket.fetch` no longer uses `URLSession.shared` by default, but a session without a cache. It does not share cookies with `URLSession.shared` either; pass `session: .shared` for the behaviour of 0.1.0.
+- A `Disconnection` prints as a short text. For `.failed` that is the domain and the code of the error, without its message.
 
 ### Fixed
 
