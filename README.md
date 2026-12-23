@@ -69,6 +69,10 @@ PartySocketOptions(
 )
 ```
 
+### Names from a link
+
+A room name often comes from an invitation. A name that would climb to another path of the server, such as `../admin`, is refused, but a slash is allowed: `lobby/admin` is a path below the room. Check the name yourself if your server has paths there. `basePath`, `path` and `prefix` are used as they are and must not come from someone else.
+
 ### Reconnection
 
 `ReconnectionOptions` has the names and defaults of PartySocket for JavaScript:
@@ -84,12 +88,13 @@ PartySocketOptions(
 | `maxEnqueuedMessages` | unlimited |
 | `startClosed` | `false` |
 
-and two additions for phones:
+and three additions:
 
 | Option | Default | |
 |---|---|---|
 | `pingInterval` | 30 s | A connection that went silent when the network changed is noticed when the pong does not come back. |
 | `jitter` | none | A random factor on each delay, so that clients dropped together do not return together. |
+| `maxUnreadBytes` | 64 MiB | An observer of `events` that falls further behind loses its unread messages, and the socket reconnects. |
 
 Messages sent while disconnected are kept and sent on the next connection. If your server sends the full state on connect, set `enqueuesOnlyWhileConnecting` so that only messages sent during a handshake are kept, or `maxEnqueuedMessages` to `0` to keep none.
 
@@ -157,7 +162,7 @@ The table follows `packages/partysocket` in [cloudflare/partykit](https://github
 | `debug`, `debugLogger` | `debugLogger` | Logging is on when a logger is set. |
 | `WebSocket` | the `transport` parameter | |
 | – | `headers` | Addition. Browsers cannot set headers on a WebSocket. |
-| – | `pingInterval`, `jitter`, `enqueuesOnlyWhileConnecting` | Additions. See [Reconnection](#reconnection). |
+| – | `pingInterval`, `jitter`, `enqueuesOnlyWhileConnecting`, `maxUnreadBytes` | Additions. See [Reconnection](#reconnection). |
 
 ### Methods and properties
 
@@ -166,7 +171,7 @@ The table follows `packages/partysocket` in [cloudflare/partykit](https://github
 | `send(data)` returning a boolean | `send(_:)`, or `await sendReportingOutcome(_:)` | `send` returns at once. The outcome is `.sent`, `.enqueued` or `.dropped`. |
 | `close(code, reason)` | `close(code:reason:)` | |
 | `reconnect(code, reason)` | `reconnect(code:reason:)` | |
-| `updateProperties(options)` | `updateProperties { $0.room = "…" }` | Applies to the next attempt. Reconnection options are fixed at creation. |
+| `updateProperties(options)` | `updateProperties { $0.room = "…" }` | Applies to the next attempt. Messages still waiting for the old address or id are not sent to the new one; take them out with `drainQueuedMessages()` first. Reconnection options are fixed at creation. |
 | `drainQueuedMessages()` | `await drainQueuedMessages()` | |
 | `PartySocket.fetch(options, init)` | `try await PartySocket.fetch(options) { request in … }` | |
 | `id`, `room`, `name` | `id`, `room`, `party` | |

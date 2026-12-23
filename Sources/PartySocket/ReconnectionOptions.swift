@@ -35,6 +35,15 @@ public struct ReconnectionOptions: Sendable {
   /// common when a phone changes networks, is noticed when the pong does not arrive. `nil`
   /// disables it.
   public var pingInterval: Duration?
+  /// Addition: how much an observer of ``ReconnectingWebSocket/events`` may leave unread, in
+  /// bytes. The default is 64 MiB.
+  ///
+  /// Messages wait in memory until they are read. When an observer falls further behind than
+  /// this, its unread messages are thrown away and the socket disconnects, for every observer,
+  /// with ``UnreadMessagesError``. A message is always accepted when nothing else is waiting,
+  /// whatever its size. The policy decides what happens next, as after any disconnection,
+  /// and the next `open` with `isReconnection` is the moment to fetch what was missed.
+  public var maxUnreadBytes: Int
   /// Receives a line for each step the socket takes: attempts, delays, opens, disconnections
   /// and queued or dropped messages. `nil` disables it. This stands in for `debug` and
   /// `debugLogger` in PartySocket for JavaScript.
@@ -56,6 +65,7 @@ public struct ReconnectionOptions: Sendable {
     enqueuesOnlyWhileConnecting: Bool = false,
     jitter: ClosedRange<Double>? = nil,
     pingInterval: Duration? = .seconds(30),
+    maxUnreadBytes: Int = 64 * 1024 * 1024,
     debugLogger: (@Sendable (String) -> Void)? = nil
   ) {
     self.minReconnectionDelay = minReconnectionDelay
@@ -69,6 +79,7 @@ public struct ReconnectionOptions: Sendable {
     self.enqueuesOnlyWhileConnecting = enqueuesOnlyWhileConnecting
     self.jitter = jitter
     self.pingInterval = pingInterval
+    self.maxUnreadBytes = maxUnreadBytes
     self.debugLogger = debugLogger
   }
 

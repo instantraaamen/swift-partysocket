@@ -5,7 +5,8 @@ public enum PartySocketError: Error, Equatable, Sendable {
   /// ``PartySocketOptions/path`` starts with a slash. PartySocket for JavaScript rejects this
   /// too, because the slash is added for you.
   case pathStartsWithSlash
-  /// The host, party, room and path do not form a URL.
+  /// The host, party, room and path do not form a URL, or the party or room name has a `.` or
+  /// `..` between its slashes, which would lead to another path of the server.
   case invalidURL
 }
 
@@ -24,6 +25,7 @@ public struct PartySocketOptions: Sendable {
   /// Extra path after the room, without a leading slash.
   public var path: String?
   /// `ws` or `wss`. Defaults to `ws` for localhost and private addresses and `wss` otherwise.
+  /// A host given with `wss://` or `https://` always gets `wss`.
   /// Called `protocol` in PartySocket for JavaScript.
   public var scheme: String?
   /// The connection id, sent as `_pk`. Reconnections keep it, so the server can recognise a
@@ -129,7 +131,7 @@ public struct PartyFetchOptions: Sendable {
   /// Extra path after the room, without a leading slash.
   public var path: String?
   /// `http` or `https`. Defaults to `http` for localhost and private addresses and `https`
-  /// otherwise. Called `protocol` in PartySocket for JavaScript.
+  /// otherwise. A host given with `https://` or `wss://` always gets `https`. Called `protocol` in PartySocket for JavaScript.
   public var scheme: String?
   /// Query items for the request.
   public var query: @Sendable () async throws -> [String: String]
@@ -177,15 +179,19 @@ struct PartyAddress {
   /// - Parameter defaultScheme: `ws` or `http`. An `s` is appended for hosts that are not local.
   func url(defaultScheme: String) throws -> URL {
     var host = self.host
+    var asksForTLS = false
     for scheme in ["https://", "http://", "wss://", "ws://"] where host.hasPrefix(scheme) {
       host.removeFirst(scheme.count)
+      asksForTLS = asksForTLS || scheme == "https://" || scheme == "wss://"
     }
     if host.hasSuffix("/") { host.removeLast() }
 
     if let path, path.hasPrefix("/") { throw PartySocketError.pathStartsWithSlash }
 
-    let scheme = self.scheme ?? (Self.isLocal(host) ? defaultScheme : "\(defaultScheme)s")
-    let base = basePath.flatMap { $0.isEmpty ? nil : $0 } ?? "\(prefix.isEmpty ? "parties" : prefix)/\(party)/\(room)"
+    let scheme = self.scheme ?? (!asksForTLS && Self.isLocal(host) ? defaultScheme : "\(defaultScheme)s")
+    let base =
+      try basePath.flatMap { $0.isEmpty ? nil : $0 }
+      ?? "\(prefix.isEmpty ? "parties" : prefix)/\(Self.pathName(party))/\(Self.pathName(room))"
     let extra = path.flatMap { $0.isEmpty ? nil : "/\($0)" } ?? ""
     guard let url = URL(string: "\(scheme)://\(host)/\(base)\(extra)") else {
       throw PartySocketError.invalidURL
@@ -193,17 +199,54 @@ struct PartyAddress {
     return url
   }
 
+  /// A party or room name as it goes into the path.
+  ///
+  /// The name may come from a link that someone else wrote. Slashes and escapes stay as they
+  /// are, as in PartySocket for JavaScript, but the name cannot climb out of its place in the
+  /// path or cut the rest of it off.
+  static func pathName(_ name: String) throws -> String {
+    // Servers differ in when they undo escapes, so look at the name with all of them undone.
+    // One at a time, because a broken escape elsewhere in the name makes Foundation give up.
+    var decoded = name
+    var previous: String
+    repeat {
+      previous = decoded
+      for (escape, character) in [("%25", "%"), ("%2E", "."), ("%2F", "/"), ("%5C", "\\")] {
+        decoded = decoded.replacingOccurrences(of: escape, with: character, options: .caseInsensitive)
+      }
+    } while decoded != previous
+    let components = decoded.split(omittingEmptySubsequences: false) { $0 == "/" || $0 == "\\" }
+    guard !components.contains(where: { $0 == "." || $0 == ".." }) else {
+      throw PartySocketError.invalidURL
+    }
+    return name.replacingOccurrences(of: "?", with: "%3F").replacingOccurrences(of: "#", with: "%23")
+  }
+
+  /// Whether the host is this machine or an address of a private network. A name such as
+  /// `10.example.com` is neither.
   static func isLocal(_ host: String) -> Bool {
-    if host.hasPrefix("localhost:") || host.hasPrefix("127.0.0.1:") || host.hasPrefix("192.168.")
-      || host.hasPrefix("10.") || host.hasPrefix("[::ffff:7f00:1]:")
-    {
+    if host.hasPrefix("localhost:") || host.hasPrefix("127.0.0.1:") || host.hasPrefix("[::ffff:7f00:1]:") {
       return true
     }
-    let parts = host.split(separator: ".")
-    if parts.count > 1, parts[0] == "172", let second = Int(parts[1]) {
-      return (16...31).contains(second)
+    let address = host.prefix { $0 != ":" && $0 != "/" }
+    let parts = address.split(separator: ".", omittingEmptySubsequences: false).map { part in
+      part.utf8.allSatisfy { (48...57).contains($0) } ? UInt8(part) : nil
     }
-    return false
+    guard parts.count == 4, !parts.contains(nil), let first = parts[0], let second = parts[1] else { return false }
+    switch first {
+    case 10: return true
+    case 172: return (16...31).contains(second)
+    case 192: return second == 168
+    default: return false
+    }
+  }
+
+  /// What decides who receives a message: the address and the connection id.
+  static func destination(of options: PartySocketOptions) -> [String?] {
+    [
+      options.host, options.room, options.party, options.prefix, options.basePath, options.path, options.scheme,
+      options.id,
+    ]
   }
 
   /// Appends `defaults` and then `query`, sorted by name so that the URL is stable.

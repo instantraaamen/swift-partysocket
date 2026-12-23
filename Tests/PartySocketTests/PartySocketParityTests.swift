@@ -100,6 +100,64 @@ extension PartySocketOptions {
       ])
   }
 
+  /// PartySocket for JavaScript sends what was waiting for one room to the next one.
+  @Test func aWaitingMessageDoesNotFollowToAnotherRoom() async throws {
+    let connection = FakeConnection()
+    let transport = FakeTransport([.open(connection)])
+    let socket = PartySocket(
+      PartySocketOptions(
+        host: "app.example.dev", room: "lobby", id: "client-1",
+        reconnection: ReconnectionOptions(startClosed: true, pingInterval: nil)),
+      transport: transport)
+    let log = EventLog(socket.socket)
+    socket.send("for the lobby")
+    socket.updateProperties { $0.room = "garden" }
+    socket.send("for the garden")
+    // A fresh token does not change who receives a message.
+    socket.updateProperties { $0.query = { ["token": "fresh"] } }
+    socket.connect()
+    try await eventually { log.entries == ["open"] }
+    #expect(connection.sent == [.text("for the garden")])
+  }
+
+  @Test func aMessageSentDuringTheHandshakeDoesNotFollowEither() async throws {
+    let connection = FakeConnection()
+    let transport = FakeTransport([.hang, .open(connection)])
+    let socket = PartySocket(
+      PartySocketOptions(
+        host: "app.example.dev", room: "lobby",
+        reconnection: ReconnectionOptions(startClosed: true, pingInterval: nil)),
+      transport: transport)
+    let log = EventLog(socket.socket)
+    socket.connect()
+    try await eventually { transport.requests.count == 1 }
+    socket.send("for the lobby")
+    socket.updateProperties { $0.room = "garden" }
+    socket.reconnect()
+    socket.send("for the garden")
+    try await eventually { log.entries == ["open"] }
+    try await eventually { connection.sent == [.text("for the garden")] }
+  }
+
+  /// Between the change and the reconnection the old connection is still open.
+  @Test func aMessageForTheNextRoomDoesNotGoToThisOne() async throws {
+    let first = FakeConnection()
+    let second = FakeConnection()
+    let socket = PartySocket(
+      PartySocketOptions(
+        host: "app.example.dev", room: "lobby",
+        reconnection: ReconnectionOptions(startClosed: true, pingInterval: nil)),
+      transport: FakeTransport([.open(first), .open(second)]))
+    let log = EventLog(socket.socket)
+    socket.connect()
+    try await eventually { log.entries == ["open"] }
+    socket.updateProperties { $0.room = "garden" }
+    #expect(await socket.socket.sendReportingOutcome(.text("for the garden")) == .enqueued)
+    socket.reconnect()
+    try await eventually { second.sent == [.text("for the garden")] }
+    #expect(first.sent.isEmpty)
+  }
+
   @Test func drainsMessagesThatNeverLeft() async throws {
     let socket = ReconnectingWebSocket(
       options: ReconnectionOptions(startClosed: true, pingInterval: nil),
