@@ -9,6 +9,6 @@
     "partyserver": "0.5.10"
   },
   "devDependencies": {
-    "wrangler": "4.160.1"
+    "wrangler": "4.177.0"
   }
 }

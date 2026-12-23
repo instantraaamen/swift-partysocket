@@ -1,5 +1,7 @@
 version: 1
 builder:
   configs:
-    - documentation_targets: [PartySocket]
-      platform: ios
+    # Built with SwiftPM. With Xcode the index looks for a scheme named after the target, and a
+    # package with a single product only has one named after the package.
+    - platform: macos-spm
+      documentation_targets: [PartySocket]
