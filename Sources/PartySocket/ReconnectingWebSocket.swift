@@ -270,13 +270,16 @@ public actor ReconnectingWebSocket {
 
   private func deliver(_ message: WebSocketMessage, to destination: Int) -> SendOutcome {
     if let connection, readyState == .open {
-      // Sent before the destination changed, and overtaken by the new connection.
-      guard destination >= connectedDestination else {
+      if destination == connectedDestination {
+        connection.send(message)
+        return .sent
+      }
+      if destination < connectedDestination {
+        // Sent before the destination changed, and overtaken by the new connection.
         debug("drop: meant for an earlier destination")
         return .dropped
       }
-      connection.send(message)
-      return .sent
+      // The destination has changed and the connection has not. The message waits for the next.
     }
     if closeCalled, !didWarnAboutClosedSend {
       // After `close()` the socket does not reconnect on its own, so this message only leaves
@@ -397,14 +400,15 @@ public actor ReconnectingWebSocket {
     readyState = .open
     openSerial += 1
     let serial = openSerial
-    for (message, intended) in queue {
-      if intended >= destination {
+    for (message, intended) in queue where intended <= destination {
+      if intended == destination {
         connection.send(message)
       } else {
         debug("drop: meant for an earlier destination")
       }
     }
-    queue = []
+    // What is meant for a later destination waits for the connection that leads there.
+    queue.removeAll { $0.destination <= destination }
     debug("open")
     emit(.open(isReconnection: hasOpened))
     hasOpened = true

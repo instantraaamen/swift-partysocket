@@ -70,9 +70,10 @@ public final class PartySocket: Sendable {
   /// socket.reconnect()
   /// ```
   ///
-  /// Messages that are still waiting when the address or the id changes are dropped at the next
-  /// connection, because they were meant for the old one. Take them out first with
-  /// ``drainQueuedMessages()`` to send them again.
+  /// A message only goes where the options led when it was sent. Messages that are still waiting
+  /// when the address or the id changes are dropped at the next connection; take them out first
+  /// with ``drainQueuedMessages()`` to send them again. Messages sent after the change wait for
+  /// the next connection, also while the old one is still open.
   ///
   /// Changes to ``PartySocketOptions/reconnection`` are ignored; the reconnection options are
   /// fixed when the socket is created.

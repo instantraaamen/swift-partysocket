@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A redirect in answer to the handshake is not followed. The attempt fails with `.handshakeFailed(statusCode: 302, …)`, or whatever the status was.
 - A party or room name with a `.` or `..` between its slashes, escaped or not, is refused with `PartySocketError.invalidURL`. A `?` or `#` in a name is escaped instead of ending the path.
 - A host given with `wss://` or `https://` gets TLS even when it is local. Pass `ws://`, or no scheme, for a local server without it.
-- Messages that are waiting for a connection are dropped when `updateProperties` has changed the address or the id. PartySocket for JavaScript sends them to the new room. Call `drainQueuedMessages()` before the change to keep them.
+- Messages that are waiting for a connection are dropped when `updateProperties` has changed the address or the id. PartySocket for JavaScript sends them to the new room. Call `drainQueuedMessages()` before the change to keep them. Messages sent after the change wait for the next connection instead of going out on the old one.
 - An observer of `events` that leaves more than 64 MiB unread loses its unread messages, and the socket reconnects. Before, they were kept without a limit.
 
 ### Fixed

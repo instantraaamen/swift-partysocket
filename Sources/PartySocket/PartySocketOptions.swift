@@ -229,7 +229,9 @@ struct PartyAddress {
       return true
     }
     let address = host.prefix { $0 != ":" && $0 != "/" }
-    let parts = address.split(separator: ".", omittingEmptySubsequences: false).map { UInt8($0) }
+    let parts = address.split(separator: ".", omittingEmptySubsequences: false).map { part in
+      part.utf8.allSatisfy { (48...57).contains($0) } ? UInt8(part) : nil
+    }
     guard parts.count == 4, !parts.contains(nil), let first = parts[0], let second = parts[1] else { return false }
     switch first {
     case 10: return true

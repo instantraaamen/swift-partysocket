@@ -333,6 +333,9 @@ private let pingInterval = Duration.seconds(30)
 
   @Test func readsInOrderAndEndsWithItsTask() async throws {
     let buffer = EventBuffer()
+    // Never refused for its size alone.
+    #expect(buffer.append(.message(.text("large")), limit: 1))
+    #expect(await buffer.next().map(EventLog.describe) == "message:large")
     for index in 0..<5 { #expect(buffer.append(.message(.text("\(index)")), limit: 1000)) }
     #expect(await buffer.next().map(EventLog.describe) == "message:0")
     #expect(buffer.append(.message(.text("5")), limit: 1000))
@@ -369,7 +372,7 @@ private let pingInterval = Duration.seconds(30)
     }
     #expect(PartySocketOptions(host: "172.32.0.1", room: "r").roomURLScheme == "wss")
     // Names that only begin like a private address.
-    for host in ["10.example.com", "192.168.example.com", "172.16.example.com", "10.0.0.2.example.com"] {
+    for host in ["10.example.com", "192.168.example.com", "172.16.example.com", "10.0.0.2.example.com", "10.+1.0.2"] {
       #expect(PartySocketOptions(host: host, room: "r").roomURLScheme == "wss")
     }
     // TLS that was asked for is not taken away.

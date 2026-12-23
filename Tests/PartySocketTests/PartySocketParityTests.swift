@@ -139,6 +139,25 @@ extension PartySocketOptions {
     try await eventually { connection.sent == [.text("for the garden")] }
   }
 
+  /// Between the change and the reconnection the old connection is still open.
+  @Test func aMessageForTheNextRoomDoesNotGoToThisOne() async throws {
+    let first = FakeConnection()
+    let second = FakeConnection()
+    let socket = PartySocket(
+      PartySocketOptions(
+        host: "app.example.dev", room: "lobby",
+        reconnection: ReconnectionOptions(startClosed: true, pingInterval: nil)),
+      transport: FakeTransport([.open(first), .open(second)]))
+    let log = EventLog(socket.socket)
+    socket.connect()
+    try await eventually { log.entries == ["open"] }
+    socket.updateProperties { $0.room = "garden" }
+    #expect(await socket.socket.sendReportingOutcome(.text("for the garden")) == .enqueued)
+    socket.reconnect()
+    try await eventually { second.sent == [.text("for the garden")] }
+    #expect(first.sent.isEmpty)
+  }
+
   @Test func drainsMessagesThatNeverLeft() async throws {
     let socket = ReconnectingWebSocket(
       options: ReconnectionOptions(startClosed: true, pingInterval: nil),

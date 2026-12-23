@@ -39,8 +39,9 @@ public struct ReconnectionOptions: Sendable {
   /// bytes. The default is 64 MiB.
   ///
   /// Messages wait in memory until they are read. When an observer falls further behind than
-  /// this, its unread messages are thrown away and the socket disconnects with
-  /// ``UnreadMessagesError``. The policy decides what happens next, as after any disconnection,
+  /// this, its unread messages are thrown away and the socket disconnects, for every observer,
+  /// with ``UnreadMessagesError``. A message is always accepted when nothing else is waiting,
+  /// whatever its size. The policy decides what happens next, as after any disconnection,
   /// and the next `open` with `isReconnection` is the moment to fetch what was missed.
   public var maxUnreadBytes: Int
   /// Receives a line for each step the socket takes: attempts, delays, opens, disconnections
