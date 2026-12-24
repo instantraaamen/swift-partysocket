@@ -27,7 +27,7 @@ This is what the [example app](Examples/PartySocketExample) logs when its server
 ## Installation
 
 ```swift
-.package(url: "https://github.com/instantraaamen/swift-partysocket", from: "0.1.0")
+.package(url: "https://github.com/instantraaamen/swift-partysocket", from: "0.2.0")
 ```
 
 ## Usage
