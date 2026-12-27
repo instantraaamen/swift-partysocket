@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-27
+
 ### Fixed
 
 - A connection that opened just as `connectionTimeout` ran out was neither used nor closed, so the server kept it. It is closed now.
@@ -60,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A warning, logged once, when `send` is called after `close()`.
 - An integration test against a real PartyServer room (`Scripts/integration-test.sh`).
 
-[Unreleased]: https://github.com/instantraaamen/swift-partysocket/compare/0.2.0...HEAD
+[Unreleased]: https://github.com/instantraaamen/swift-partysocket/compare/0.2.1...HEAD
+[0.2.1]: https://github.com/instantraaamen/swift-partysocket/compare/0.2.0...0.2.1
 [0.2.0]: https://github.com/instantraaamen/swift-partysocket/compare/0.1.0...0.2.0
 [0.1.0]: https://github.com/instantraaamen/swift-partysocket/releases/tag/0.1.0
