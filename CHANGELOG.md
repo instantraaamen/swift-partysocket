@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A connection that opened just as `connectionTimeout` ran out was neither used nor closed, so the server kept it. It is closed now.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

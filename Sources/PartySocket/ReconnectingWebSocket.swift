@@ -485,9 +485,15 @@ public actor ReconnectingWebSocket {
         try await sleep(options.connectionTimeout)
         throw ConnectionTimeout()
       }
-      defer { group.cancelAll() }
-      guard let connection = try await group.next() else { throw ConnectionTimeout() }
-      return connection
+      let first = await group.nextResult()
+      group.cancelAll()
+      // Both can finish at the same moment. A connection that opened too late has no one to
+      // read from it or to close it, and the server would keep it.
+      while let late = await group.nextResult() {
+        if case .success(let connection) = late { connection.close(code: 1000, reason: nil) }
+      }
+      guard let first else { throw ConnectionTimeout() }
+      return try first.get()
     }
   }
 }
